@@ -1,6 +1,6 @@
 import DashboardClient from "@/components/dashboard-client"
 import { getUserByUsername } from "@/lib/auth"
-import { createClient } from "@/lib/supabase/server"
+import { listRecommendedActivities } from "@/lib/file-db"
 import { CalendarX, Home, Search } from "lucide-react"
 import Link from "next/link"
 
@@ -19,10 +19,9 @@ export default async function UserDashboardPage({ params }: UserDashboardPagePro
   }
   const activeUser = user!
 
-  const supabase = await createClient()
-  const { data: categories } = await supabase.from("categories").select("*, activities(*)").eq("is_active", true)
+  const recommendedActivities = await listRecommendedActivities(true)
 
-  return <DashboardClient user={activeUser} categories={categories || []} />
+  return <DashboardClient user={activeUser} recommendedActivities={recommendedActivities} />
 }
 
 function UnknownWorkspace({ username }: { username: string }) {

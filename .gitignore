@@ -16,9 +16,13 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 .next-dev*.log
+.next-dev*.err
 
 # env files
 .env*
+
+# runtime file database
+/data/database.json
 
 # vercel
 .vercel

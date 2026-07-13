@@ -1,342 +1,267 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Textarea } from "@/components/ui/textarea"
-import { Label } from "@/components/ui/label"
-import { Input } from "@/components/ui/input"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Badge } from "@/components/ui/badge"
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react"
+import { useRouter } from "next/navigation"
 import {
-  Sparkles,
-  Save,
+  AlertCircle,
   Calendar,
-  Clock,
+  Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CheckCircle2,
-  AlertCircle,
-  FileText,
   Copy,
-  Check,
+  FileText,
+  Save,
+  Sparkles,
 } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
-import { createClient } from "@/lib/supabase/client"
-import { useRouter } from "next/navigation"
-import type { Database } from "@/types/database"
+import type { AppUser, DayReport, RecommendedActivity } from "@/lib/file-db"
 
-type User = Database["public"]["Tables"]["users"]["Row"]
-type Category = Database["public"]["Tables"]["categories"]["Row"] & {
-  activities: Database["public"]["Tables"]["activities"]["Row"][]
-}
-
-type DayReport = {
+type DayDraft = {
+  id?: string
   date: string
   dayName: string
-  activities: {
-    activityId: string
-    categoryId: string
-    note: string
-    timeSpent: number
-  }[]
-  blockers: string
-  tomorrowPlan: string
-  generatedReport: string
-  reportId?: string
+  selected_activities: { activityId: string }[]
+  optional_activities: string
+  total_hours: number
+  generated_report: string
 }
 
 interface DashboardClientProps {
-  user: User
-  categories: Category[]
+  user: AppUser
+  recommendedActivities: RecommendedActivity[]
 }
 
-export default function DashboardClient({ user, categories }: DashboardClientProps) {
+function AutoResizeTextarea({
+  value,
+  onChange,
+  className,
+  minHeight = 120,
+  ...props
+}: React.ComponentProps<typeof Textarea> & { minHeight?: number }) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+
+    textarea.style.height = "auto"
+    textarea.style.height = `${Math.max(textarea.scrollHeight, minHeight)}px`
+  }, [value, minHeight])
+
+  function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
+    event.currentTarget.style.height = "auto"
+    event.currentTarget.style.height = `${Math.max(event.currentTarget.scrollHeight, minHeight)}px`
+    onChange?.(event)
+  }
+
+  return (
+    <Textarea
+      {...props}
+      ref={textareaRef}
+      value={value}
+      onChange={handleChange}
+      className={className}
+      style={{ minHeight, overflow: "hidden", ...props.style }}
+    />
+  )
+}
+
+export default function DashboardClient({ user, recommendedActivities }: DashboardClientProps) {
   const { toast } = useToast()
   const router = useRouter()
-  const supabase = createClient()
-
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(getMonday(new Date()))
-  const [weekReports, setWeekReports] = useState<Record<string, DayReport>>({})
-  const [selectedDay, setSelectedDay] = useState<string>(formatDate(new Date()))
-  const [isGenerating, setIsGenerating] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [sessionReady, setSessionReady] = useState(false)
+  const [weekReports, setWeekReports] = useState<Record<string, DayDraft>>({})
+  const [activeDay, setActiveDay] = useState<string>(formatDate(new Date()))
+  const [savingDay, setSavingDay] = useState<string | null>(null)
+  const [generatingDay, setGeneratingDay] = useState<string | null>(null)
+  const [copiedDay, setCopiedDay] = useState<string | null>(null)
+
+  const weekDays = useMemo(() => getWeekDays(currentWeekStart), [currentWeekStart])
+  const weekStart = formatDate(currentWeekStart)
+  const weekEnd = formatDate(weekDays[4])
+  const isCurrentWeek = formatDate(getMonday(new Date())) === weekStart
+
+  useEffect(() => {
+    async function syncUrlSession() {
+      await fetch("/api/url-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id }),
+      }).catch(() => {})
+    }
+
+    syncUrlSession()
+  }, [user.id])
+
+  useEffect(() => {
+    loadWeekReports()
+  }, [user.id, weekStart, weekEnd])
+
+  useEffect(() => {
+    const today = formatDate(new Date())
+    const weekDateStrings = weekDays.map(formatDate)
+    setActiveDay(weekDateStrings.includes(today) ? today : weekDateStrings[0])
+  }, [weekStart])
 
   function getMonday(date: Date): Date {
     const d = new Date(date)
     const day = d.getDay()
     const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-    return new Date(d.setDate(diff))
+    d.setDate(diff)
+    d.setHours(0, 0, 0, 0)
+    return d
   }
 
   function formatDate(date: Date): string {
-    return date.toISOString().split("T")[0]
+    const year = date.getFullYear()
+    const month = String(date.getMonth() + 1).padStart(2, "0")
+    const day = String(date.getDate()).padStart(2, "0")
+    return `${year}-${month}-${day}`
   }
 
-  function getDayName(date: Date): string {
-    return date.toLocaleDateString("en-US", { weekday: "short" })
-  }
-
-  function getFullDayName(date: Date): string {
-    return date.toLocaleDateString("en-US", { weekday: "long" })
+  function parseDate(date: string): Date {
+    return new Date(`${date}T00:00:00`)
   }
 
   function getWeekDays(startDate: Date): Date[] {
-    const days: Date[] = []
-    for (let i = 0; i < 5; i++) {
+    return Array.from({ length: 5 }, (_, index) => {
       const day = new Date(startDate)
-      day.setDate(startDate.getDate() + i)
-      days.push(day)
-    }
-    return days
+      day.setDate(startDate.getDate() + index)
+      return day
+    })
   }
 
-  const weekDays = getWeekDays(currentWeekStart)
-  const isCurrentWeek = formatDate(getMonday(new Date())) === formatDate(currentWeekStart)
-
-  useEffect(() => {
-    let isMounted = true
-
-    async function syncUrlSession() {
-      setSessionReady(false)
-      try {
-        await fetch("/api/url-session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: user.id }),
-        })
-      } finally {
-        if (isMounted) {
-          setSessionReady(true)
-        }
-      }
+  function buildEmptyDay(day: Date): DayDraft {
+    return {
+      date: formatDate(day),
+      dayName: day.toLocaleDateString("en-US", { weekday: "long" }),
+      selected_activities: [],
+      optional_activities: "",
+      total_hours: 8,
+      generated_report: "",
     }
-
-    syncUrlSession()
-
-    return () => {
-      isMounted = false
-    }
-  }, [user.id])
-
-  useEffect(() => {
-    if (sessionReady) {
-      loadWeekReports()
-    }
-  }, [currentWeekStart, sessionReady, user.id])
+  }
 
   async function loadWeekReports() {
-    const weekStart = formatDate(currentWeekStart)
-    const weekEnd = formatDate(new Date(currentWeekStart.getTime() + 4 * 24 * 60 * 60 * 1000))
-    console.log("Loading reports for week:", weekStart)
+    const emptyReports = Object.fromEntries(weekDays.map((day) => [formatDate(day), buildEmptyDay(day)]))
+    setWeekReports(emptyReports)
 
-    const { data: reportsByDate, error: reportsByDateError } = await supabase
-      .from("reports")
-      .select("*, report_activities(*)")
-      .eq("user_id", user.id)
-      .gte("report_date", weekStart)
-      .lte("report_date", weekEnd)
+    const response = await fetch(`/api/reports?userId=${user.id}&weekStart=${weekStart}&weekEnd=${weekEnd}`)
+    const data = await response.json()
+    const reports = (data.reports || []) as DayReport[]
 
-    const { data: reportsByWeekStart, error: reportsByWeekStartError } = await supabase
-      .from("reports")
-      .select("*, report_activities(*)")
-      .eq("user_id", user.id)
-      .eq("week_start_date", weekStart)
+    setWeekReports({
+      ...emptyReports,
+      ...Object.fromEntries(
+        reports.map((report) => [
+          report.report_date,
+          {
+            id: report.id,
+            date: report.report_date,
+            dayName: parseDate(report.report_date).toLocaleDateString("en-US", { weekday: "long" }),
+            selected_activities: (report.selected_activities || []).map((activity) => ({
+              activityId: activity.activityId,
+            })),
+            optional_activities: report.optional_activities || "",
+            total_hours: report.total_hours || 8,
+            generated_report: report.generated_report || "",
+          },
+        ]),
+      ),
+    })
+  }
 
-    if (reportsByDateError || reportsByWeekStartError) {
-      console.error("Error loading reports:", reportsByDateError || reportsByWeekStartError)
-    }
+  function updateDay(date: string, updater: (draft: DayDraft) => DayDraft) {
+    setWeekReports((current) => ({
+      ...current,
+      [date]: updater(current[date] || buildEmptyDay(parseDate(date))),
+    }))
+  }
 
-    const reports = [...(reportsByDate || []), ...(reportsByWeekStart || [])].filter(
-      (report, index, allReports) => allReports.findIndex((item) => item.id === report.id) === index,
-    )
-
-    console.log("Loaded reports:", reports)
-
-    const reportsData: Record<string, DayReport> = {}
-
-    weekDays.forEach((day, dayIndex) => {
-      const dateStr = formatDate(day)
-      const dayOfWeek = dayIndex + 1
-      const dailyReport = reports?.find((r) => r.report_date === dateStr)
-      const legacyWeeklyReport = reports?.find(
-        (r) =>
-          !r.report_date &&
-          (r.report_activities || []).some((ra: any) => Number(ra.day_of_week) === dayOfWeek),
-      )
-      const report = dailyReport || legacyWeeklyReport
-      const reportActivities = dailyReport
-        ? dailyReport.report_activities || []
-        : (legacyWeeklyReport?.report_activities || []).filter((ra: any) => Number(ra.day_of_week) === dayOfWeek)
-
-      reportsData[dateStr] = {
-        date: dateStr,
-        dayName: getFullDayName(day),
-        activities:
-          reportActivities.map((ra: any) => {
-            const activity = categories.find(cat => 
-              cat.activities.some(act => act.id === ra.activity_id)
-            )
-            return {
-              activityId: ra.activity_id,
-              categoryId: activity?.id || "",
-              note: ra.notes || "",
-              timeSpent: Number(ra.hours_spent) || 0,
-            }
-          }),
-        blockers: report?.blockers || report?.tomorrow_plan || report?.notes || "",
-        tomorrowPlan: report?.tomorrow_plan || "",
-        generatedReport: report?.generated_report || "",
-        reportId: report?.id,
+  function toggleActivity(date: string, activityId: string) {
+    updateDay(date, (draft) => {
+      const exists = draft.selected_activities.some((activity) => activity.activityId === activityId)
+      return {
+        ...draft,
+        selected_activities: exists
+          ? draft.selected_activities.filter((activity) => activity.activityId !== activityId)
+          : [...draft.selected_activities, { activityId }],
       }
     })
-
-    setWeekReports(reportsData)
   }
 
-  const currentDayReport = weekReports[selectedDay] || {
-    date: selectedDay,
-    dayName: getFullDayName(new Date(selectedDay)),
-    activities: [],
-    blockers: "",
-    tomorrowPlan: "",
-    generatedReport: "",
-  }
-
-  function toggleActivity(categoryId: string, activityId: string) {
-    const newReports = { ...weekReports }
-    if (!newReports[selectedDay]) {
-      newReports[selectedDay] = { ...currentDayReport }
-    }
-
-    const activities = [...newReports[selectedDay].activities]
-    const index = activities.findIndex((a) => a.activityId === activityId && a.categoryId === categoryId)
-
-    if (index >= 0) {
-      activities.splice(index, 1)
-    } else {
-      activities.push({ activityId, categoryId, note: "", timeSpent: 0 })
-    }
-
-    newReports[selectedDay].activities = activities
-    setWeekReports(newReports)
-  }
-
-  function updateActivityNote(categoryId: string, activityId: string, note: string) {
-    const newReports = { ...weekReports }
-    const activity = newReports[selectedDay].activities.find(
-      (a) => a.activityId === activityId && a.categoryId === categoryId,
-    )
-    if (activity) {
-      activity.note = note
-      setWeekReports(newReports)
+  function reportPayload(date: string, report: DayDraft) {
+    return {
+      id: report.id,
+      user_id: user.id,
+      report_date: date,
+      week_start_date: weekStart,
+      week_end_date: weekEnd,
+      selected_activities: report.selected_activities,
+      optional_activities: report.optional_activities,
+      total_hours: report.total_hours,
+      blockers: "",
+      tomorrow_plan: "",
+      generated_report: report.generated_report,
+      status: report.generated_report ? "completed" : "draft",
     }
   }
 
-  function updateActivityTime(categoryId: string, activityId: string, timeSpent: number) {
-    const newReports = { ...weekReports }
-    const activity = newReports[selectedDay].activities.find(
-      (a) => a.activityId === activityId && a.categoryId === categoryId,
-    )
-    if (activity) {
-      activity.timeSpent = timeSpent
-      setWeekReports(newReports)
-    }
-  }
+  async function saveReport(date: string, override?: DayDraft) {
+    const report = override || weekReports[date]
+    if (!report) return
 
-  async function saveReport() {
-    setIsSaving(true)
+    setSavingDay(date)
     try {
-      const report = weekReports[selectedDay]
-
-      const { data: savedReport, error: reportError } = await supabase
-        .from("reports")
-        .upsert({
-          id: report.reportId || undefined,
-          user_id: user.id,
-          report_date: selectedDay,
-          week_start_date: formatDate(currentWeekStart),
-          week_end_date: formatDate(new Date(currentWeekStart.getTime() + 4 * 24 * 60 * 60 * 1000)),
-          blockers: report.blockers,
-          tomorrow_plan: report.tomorrowPlan,
-          generated_report: report.generatedReport,
-          status: report.generatedReport ? "completed" : "draft",
-        })
-        .select()
-        .single()
-
-      if (reportError && !savedReport) {
-        throw reportError
-      }
-
-      if (savedReport) {
-        await supabase
-          .from("report_activities")
-          .delete()
-          .eq("report_id", savedReport.id)
-
-        if (report.activities.length > 0) {
-          const dayOfWeek = weekDays.findIndex((d) => formatDate(d) === selectedDay) + 1
-
-          const activitiesData = report.activities.map((a) => ({
-            report_id: savedReport.id,
-            activity_id: a.activityId,
-            notes: a.note || "",
-            hours_spent: a.timeSpent || 0,
-            day_of_week: dayOfWeek,
-          }))
-
-          await supabase
-            .from("report_activities")
-            .insert(activitiesData)
-            .then(({ error }) => {
-              if (error && !error.message.includes("duplicate")) {
-                console.warn("Activities insert warning:", error)
-              }
-            })
-
-          const newReports = { ...weekReports }
-          newReports[selectedDay].reportId = savedReport.id
-          setWeekReports(newReports)
-        }
-      }
-
-      toast({
-        title: "Report saved",
-        description: "Your daily report has been saved successfully.",
+      const response = await fetch("/api/reports", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ report: reportPayload(date, report) }),
       })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || "Failed to save report")
+
+      updateDay(date, (draft) => ({ ...draft, id: data.report.id }))
+      toast({ title: "Report saved", description: `${report.dayName} has been saved.` })
     } catch (error) {
-      if (error instanceof Error && !error.message.includes("JSON object requested")) {
-        console.warn("Save warning:", error)
-      }
+      toast({
+        title: "Save failed",
+        description: error instanceof Error ? error.message : "There was an error saving this report.",
+        variant: "destructive",
+      })
     } finally {
-      setIsSaving(false)
+      setSavingDay(null)
     }
   }
 
-  async function generateReport() {
-    if (currentDayReport.activities.length === 0) {
+  async function generateReport(date: string) {
+    const report = weekReports[date]
+    if (!report) return
+
+    if (report.selected_activities.length === 0 && !report.optional_activities.trim()) {
       toast({
-        title: "No activities selected",
-        description: "Please select at least one activity to generate a report.",
+        title: "No activity entered",
+        description: "Check at least one recommended activity or add an optional activity.",
         variant: "destructive",
       })
       return
     }
 
-    setIsGenerating(true)
+    setGeneratingDay(date)
     try {
-      const activitiesData = currentDayReport.activities.map((a) => {
-        const category = categories.find((c) => c.id === a.categoryId)
-        const activity = category?.activities.find((act) => act.id === a.activityId)
+      const activities = report.selected_activities.map((activity) => {
+        const recommended = recommendedActivities.find((item) => item.id === activity.activityId)
         return {
-          category: category?.name,
-          activity: activity?.name,
-          note: a.note,
-          timeSpent: a.timeSpent,
+          activity: recommended?.name || "Recommended activity",
+          description: recommended?.description || "",
         }
       })
 
@@ -344,55 +269,37 @@ export default function DashboardClient({ user, categories }: DashboardClientPro
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          activities: activitiesData,
-          blockers: currentDayReport.blockers,
-          tomorrowPlan: currentDayReport.tomorrowPlan,
-          date: selectedDay,
+          activities,
+          optionalActivities: report.optional_activities,
+          date,
         }),
       })
-
       const data = await response.json()
+      if (!response.ok) throw new Error(data.error || "Failed to generate report")
 
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to generate report")
-      }
-
-      const newReports = { ...weekReports }
-      newReports[selectedDay].generatedReport = data.report
-      setWeekReports(newReports)
-
-      toast({
-        title: "Report generated",
-        description: "Saving report...",
-      })
-
-      await saveReport()
-
-      toast({
-        title: "Report generated & saved",
-        description: "Your daily report has been generated and saved successfully.",
-      })
+      const nextReport = { ...report, generated_report: data.report }
+      updateDay(date, () => nextReport)
+      await saveReport(date, nextReport)
+      toast({ title: "Report generated", description: `${report.dayName} is ready.` })
     } catch (error) {
       toast({
         title: "Generation failed",
-        description: error instanceof Error ? error.message : "There was an error generating your report. Please try again.",
+        description: error instanceof Error ? error.message : "There was an error generating this report.",
         variant: "destructive",
       })
     } finally {
-      setIsGenerating(false)
+      setGeneratingDay(null)
     }
   }
 
-  async function copyToClipboard() {
-    if (!currentDayReport.generatedReport) return
+  async function copyToClipboard(date: string) {
+    const report = weekReports[date]
+    if (!report?.generated_report) return
 
-    await navigator.clipboard.writeText(currentDayReport.generatedReport)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-    toast({
-      title: "Copied to clipboard",
-      description: "Report copied successfully!",
-    })
+    await navigator.clipboard.writeText(report.generated_report)
+    setCopiedDay(date)
+    setTimeout(() => setCopiedDay(null), 2000)
+    toast({ title: "Copied", description: `${report.dayName} report copied.` })
   }
 
   async function openAdminDashboard() {
@@ -405,20 +312,22 @@ export default function DashboardClient({ user, categories }: DashboardClientPro
   }
 
   function navigateWeek(direction: "prev" | "next") {
-    const newStart = new Date(currentWeekStart)
-    newStart.setDate(newStart.getDate() + (direction === "next" ? 7 : -7))
-    setCurrentWeekStart(newStart)
-    setSelectedDay(formatDate(newStart))
+    const nextStart = new Date(currentWeekStart)
+    nextStart.setDate(nextStart.getDate() + (direction === "next" ? 7 : -7))
+    setCurrentWeekStart(nextStart)
   }
 
-  const totalHours = currentDayReport.activities.reduce((sum, a) => sum + (a.timeSpent || 0), 0)
-  const hasReport = currentDayReport.generatedReport.length > 0
+  function getActivityName(activityId: string) {
+    return recommendedActivities.find((activity) => activity.id === activityId)?.name || "Recommended activity"
+  }
+
+  const activeReport = weekReports[activeDay] || buildEmptyDay(parseDate(activeDay))
 
   return (
     <div className="app-shell min-h-screen">
-      <header className="bg-white/85 border-b border-slate-200/80 shadow-sm backdrop-blur-xl sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-3 max-w-7xl">
-          <div className="flex items-center justify-between">
+      <header className="sticky top-0 z-50 border-b border-slate-200/80 bg-white/85 shadow-sm backdrop-blur-xl">
+        <div className="container mx-auto max-w-7xl px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-600 text-white shadow-sm">
                 <Sparkles className="h-5 w-5" />
@@ -428,333 +337,242 @@ export default function DashboardClient({ user, categories }: DashboardClientPro
                 <p className="text-xs text-slate-500">/{user.username}</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-slate-600">
+            <div className="flex items-center gap-2">
+              <span className="hidden text-sm text-slate-600 sm:inline">
                 <span className="text-slate-400">Hi,</span> {user.full_name || user.username}
               </span>
-              <div className="h-6 w-px bg-slate-200" />
-              <div className="flex items-center gap-1">
-                {user.is_admin && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={openAdminDashboard}
-                    className="text-slate-600 hover:text-teal-700 hover:bg-teal-50"
-                  >
-                    Admin
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => router.push("/")}
-                  className="text-slate-600 hover:text-teal-700 hover:bg-teal-50"
-                >
-                  Home
+              {user.is_admin && (
+                <Button variant="ghost" size="sm" onClick={openAdminDashboard}>
+                  Admin
                 </Button>
-              </div>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => router.push("/")}>
+                Home
+              </Button>
             </div>
           </div>
         </div>
       </header>
 
-      <main className="container mx-auto px-4 py-6 max-w-7xl">
-        <div className="flex items-center justify-between mb-6">
-          <Button
-            variant="outline"
-            onClick={() => navigateWeek("prev")}
-            disabled={isCurrentWeek}
-            className="gap-2"
-          >
+      <main className="container mx-auto max-w-7xl px-4 py-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <Button variant="outline" onClick={() => navigateWeek("prev")} className="gap-2">
             <ChevronLeft className="h-4 w-4" />
             Previous Week
           </Button>
           <div className="flex items-center gap-3">
             <Calendar className="h-5 w-5 text-teal-600" />
-            <span className="font-semibold text-slate-800 text-lg">
+            <span className="text-lg font-semibold text-slate-800">
               {weekDays[0].toLocaleDateString("en-US", { month: "short", day: "numeric" })} -{" "}
               {weekDays[4].toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
             </span>
-            {isCurrentWeek && (
-              <Badge className="bg-teal-100 text-teal-700 border-teal-200">
-                This Week
-              </Badge>
-            )}
+            {isCurrentWeek && <Badge className="border-teal-200 bg-teal-100 text-teal-700">This Week</Badge>}
           </div>
-          <Button
-            variant="outline"
-            onClick={() => navigateWeek("next")}
-            className="gap-2"
-          >
+          <Button variant="outline" onClick={() => navigateWeek("next")} className="gap-2">
             Next Week
             <ChevronRight className="h-4 w-4" />
           </Button>
         </div>
 
-        <Tabs value={selectedDay} onValueChange={setSelectedDay}>
-          <TabsList className="grid w-full grid-cols-5 mb-6 bg-white shadow-sm border rounded-lg p-1.5 h-auto overflow-hidden">
-            {weekDays.map((day) => {
-              const dateStr = formatDate(day)
-              const hasReport = weekReports[dateStr]?.generatedReport
-              const isToday = dateStr === formatDate(new Date())
-              const isSelected = dateStr === selectedDay
-              return (
-                <TabsTrigger
-                  key={dateStr}
-                  value={dateStr}
-                  className={`relative rounded-md py-2.5 h-auto transition-all ${
-                    isSelected
-                      ? "bg-teal-600 shadow-md ring-2 ring-teal-200 ring-offset-2 data-[state=active]:shadow-md data-[state=active]:bg-teal-600"
-                      : "hover:bg-teal-50 hover:ring-1 hover:ring-teal-200 data-[state=active]:shadow-none"
-                  }`}
-                >
-                  <div className="flex flex-col items-center gap-1">
-                    <span className={`text-xs font-medium ${isSelected ? "!text-white" : isToday ? "text-emerald-600" : "text-slate-600"}`}>
-                      {getDayName(day)}
-                    </span>
-                    <span className={`text-lg font-semibold ${isSelected ? "!text-white" : isToday ? "text-emerald-600" : "text-slate-900"}`}>
-                      {day.getDate()}
-                    </span>
-                    {isToday && (
-                      <div className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${isSelected ? "bg-white" : "bg-emerald-500"}`} />
-                    )}
-                    {hasReport && !isToday && (
-                      <div className={`absolute top-1 right-1 h-2 w-2 rounded-full ${isSelected ? "bg-white" : "bg-emerald-500"}`} />
-                    )}
-                  </div>
-                </TabsTrigger>
-              )
-            })}
-          </TabsList>
+        <Card className="mb-5 border-slate-200 bg-white shadow-sm">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                Recommended Activities
+              </CardTitle>
+              <Badge variant="outline">
+                Adding to {activeReport.dayName}, {parseDate(activeDay).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {recommendedActivities.length > 0 ? (
+              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {recommendedActivities.map((activity) => {
+                  const selected = activeReport.selected_activities.some((item) => item.activityId === activity.id)
+                  return (
+                    <div
+                      key={activity.id}
+                      className={`rounded-md border p-3 transition ${
+                        selected ? "border-teal-300 bg-teal-50" : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <Checkbox
+                          id={`recommended-${activity.id}`}
+                          checked={selected}
+                          onCheckedChange={() => toggleActivity(activeDay, activity.id)}
+                          className="mt-1 border-slate-300"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <Label htmlFor={`recommended-${activity.id}`} className="cursor-pointer text-sm">
+                            {activity.name}
+                          </Label>
+                          {activity.description && (
+                            <p className="mt-1 text-xs leading-5 text-slate-500">{activity.description}</p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                <AlertCircle className="h-4 w-4" />
+                No recommended activities are active. Add them from the admin dashboard.
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
+        <div className="space-y-5">
           {weekDays.map((day) => {
-            const dateStr = formatDate(day)
-            const report = weekReports[dateStr]
-            const dayTotalHours = report?.activities.reduce((sum, a) => sum + (a.timeSpent || 0), 0) || 0
-            const hasDayReport = report?.generatedReport
+            const date = formatDate(day)
+            const report = weekReports[date] || buildEmptyDay(day)
+            const hasReport = Boolean(report.generated_report)
+            const isActive = date === activeDay
 
             return (
-              <TabsContent key={dateStr} value={dateStr}>
-                <div className="grid lg:grid-cols-3 gap-6">
-                  <div className="lg:col-span-2 space-y-4">
-                    <Card className="bg-white shadow-sm border-slate-200">
-                      <CardHeader className="pb-3">
-                        <div className="flex items-center justify-between">
-                          <CardTitle className="text-lg flex items-center gap-2">
-                            <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                            Activities for {report?.dayName}
-                          </CardTitle>
-                          <div className="flex items-center gap-1 text-sm text-slate-500">
-                            <Clock className="h-4 w-4" />
-                            <span>{dayTotalHours.toFixed(1)}h total</span>
+              <Card
+                key={date}
+                className={`border bg-white shadow-sm transition ${
+                  isActive ? "border-teal-300 ring-2 ring-teal-100" : "border-slate-200"
+                }`}
+                onClick={() => setActiveDay(date)}
+                onFocusCapture={() => setActiveDay(date)}
+              >
+                <CardHeader className="pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <CardTitle className="flex items-center gap-2 text-lg">
+                      <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                      {report.dayName}
+                      <span className="text-sm font-normal text-slate-500">
+                        {day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                      </span>
+                    </CardTitle>
+                    <div className="flex items-center gap-2">
+                      {isActive && <Badge className="border-teal-200 bg-teal-100 text-teal-700">Active</Badge>}
+                      <Badge variant="outline">{report.total_hours.toFixed(1)}h</Badge>
+                      {hasReport && <Badge className="bg-emerald-100 text-emerald-700">Saved</Badge>}
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]">
+                    <div className="space-y-4">
+                      <div className="max-w-xs">
+                        <Label htmlFor={`${date}-hours`} className="text-sm font-medium text-slate-700">
+                          Total Hours
+                        </Label>
+                        <Input
+                          id={`${date}-hours`}
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={report.total_hours}
+                          onChange={(event) =>
+                            updateDay(date, (draft) => ({
+                              ...draft,
+                              total_hours: Number.parseFloat(event.target.value) || 0,
+                            }))
+                          }
+                          className="mt-2 h-9 bg-white text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <Label className="text-sm font-medium text-slate-700">Selected Recommended Activities</Label>
+                        {report.selected_activities.length > 0 ? (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {report.selected_activities.map((activity) => (
+                              <Button
+                                key={activity.activityId}
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  toggleActivity(date, activity.activityId)
+                                }}
+                                className="h-auto min-h-8 justify-start whitespace-normal border-teal-200 bg-teal-50 px-3 py-1.5 text-left text-teal-800 hover:bg-teal-100"
+                              >
+                                {getActivityName(activity.activityId)}
+                              </Button>
+                            ))}
                           </div>
-                        </div>
-                      </CardHeader>
-                      <CardContent>
-                        <div className="space-y-6">
-                          {categories.map((category) => (
-                            <div key={category.id} className="space-y-3">
-                              <h3 className="font-medium text-sm text-slate-500 uppercase tracking-wide flex items-center gap-2">
-                                <span className="h-px bg-slate-200 flex-1" />
-                                {category.name}
-                              </h3>
-                              {category.activities.map((activity) => {
-                                const isSelected = report?.activities.some(
-                                  (a) => a.activityId === activity.id && a.categoryId === category.id,
-                                )
-                                const activityData = report?.activities.find(
-                                  (a) => a.activityId === activity.id && a.categoryId === category.id,
-                                )
+                        ) : (
+                          <div className="mt-3 rounded-md border border-dashed border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
+                            Select activities from the recommended section above.
+                          </div>
+                        )}
+                      </div>
 
-                                return (
-                                  <div key={activity.id} className="space-y-2">
-                                    <div className="flex items-start gap-3">
-                                      <Checkbox
-                                        id={`${category.id}-${activity.id}`}
-                                        checked={isSelected}
-                                        onCheckedChange={() => toggleActivity(category.id, activity.id)}
-                                        className="mt-1 border-slate-300"
-                                        disabled={!isCurrentWeek}
-                                      />
-                                      <Label
-                                        htmlFor={`${category.id}-${activity.id}`}
-                                        className="text-sm cursor-pointer leading-relaxed flex-1"
-                                      >
-                                        {activity.name}
-                                      </Label>
-                                    </div>
-                                    {isSelected && (
-                                      <div className="ml-7 space-y-2 p-3 bg-slate-50 rounded-lg">
-                                        <div className="flex items-center gap-3">
-                                          <Label
-                                            htmlFor={`time-${activity.id}`}
-                                            className="text-xs text-slate-500 whitespace-nowrap"
-                                          >
-                                            Time (hrs):
-                                          </Label>
-                                          <Input
-                                            id={`time-${activity.id}`}
-                                            type="number"
-                                            min="0"
-                                            step="0.5"
-                                            value={activityData?.timeSpent || 0}
-                                            onChange={(e) =>
-                                              updateActivityTime(
-                                                category.id,
-                                                activity.id,
-                                                Number.parseFloat(e.target.value) || 0,
-                                              )
-                                            }
-                                            className="h-8 w-20 text-sm bg-white"
-                                            disabled={!isCurrentWeek}
-                                          />
-                                        </div>
-                                        <Textarea
-                                          placeholder="Add notes (optional)..."
-                                          value={activityData?.note || ""}
-                                          onChange={(e) => updateActivityNote(category.id, activity.id, e.target.value)}
-                                          className="text-sm bg-white resize-none"
-                                          rows={2}
-                                          disabled={!isCurrentWeek}
-                                        />
-                                      </div>
-                                    )}
-                                  </div>
-                                )
-                              })}
-                            </div>
-                          ))}
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    <Card className="bg-white shadow-sm border-slate-200">
-                      <CardHeader className="pb-3">
-                        <CardTitle className="text-lg flex items-center gap-2">
-                          <AlertCircle className="h-5 w-5 text-amber-500" />
-                          Additional Notes
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-4">
-                        <div>
-                          <Label htmlFor="blockers" className="text-sm font-medium text-slate-700">
-                            Blockers / Risks (Optional)
+                      <div>
+                          <Label htmlFor={`${date}-optional`} className="text-sm font-medium text-slate-700">
+                            Optional Activities
                           </Label>
                           <Textarea
-                            id="blockers"
-                            placeholder="Any blockers or risks to mention..."
-                            value={report?.blockers || ""}
-                            onChange={(e) => {
-                              const newReports = { ...weekReports }
-                              newReports[selectedDay].blockers = e.target.value
-                              setWeekReports(newReports)
-                            }}
+                            id={`${date}-optional`}
+                            placeholder="Anything else you worked on..."
+                            value={report.optional_activities}
+                            onChange={(event) =>
+                              updateDay(date, (draft) => ({ ...draft, optional_activities: event.target.value }))
+                            }
                             className="mt-2 resize-none"
-                            rows={2}
-                            disabled={!isCurrentWeek}
+                            rows={3}
                           />
-                        </div>
-                        <div>
-                          <Label htmlFor="tomorrow" className="text-sm font-medium text-slate-700">
-                            Plan for Tomorrow (Optional)
-                          </Label>
-                          <Textarea
-                            id="tomorrow"
-                            placeholder="What's planned for tomorrow..."
-                            value={report?.tomorrowPlan || ""}
-                            onChange={(e) => {
-                              const newReports = { ...weekReports }
-                              newReports[selectedDay].tomorrowPlan = e.target.value
-                              setWeekReports(newReports)
-                            }}
-                            className="mt-2 resize-none"
-                            rows={2}
-                            disabled={!isCurrentWeek}
-                          />
-                        </div>
-                      </CardContent>
-                    </Card>
+                      </div>
+                    </div>
 
-                    {isCurrentWeek && (
-                      <div className="flex gap-3">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                          <FileText className="h-4 w-4 text-teal-600" />
+                          Generated Report
+                        </Label>
+                        {hasReport && (
+                          <Button variant="ghost" size="sm" onClick={() => copyToClipboard(date)} className="h-8 w-8 p-0">
+                            {copiedDay === date ? (
+                              <Check className="h-4 w-4 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-4 w-4" />
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                      <AutoResizeTextarea
+                        placeholder="Generate a report or write your own."
+                        value={report.generated_report}
+                        onChange={(event) =>
+                          updateDay(date, (draft) => ({ ...draft, generated_report: event.target.value }))
+                        }
+                        minHeight={160}
+                        className="resize-none bg-slate-50 font-mono text-sm leading-relaxed"
+                      />
+                      <div className="flex gap-2">
                         <Button
-                          onClick={generateReport}
-                          disabled={isGenerating || report?.activities.length === 0}
+                          onClick={() => generateReport(date)}
+                          disabled={generatingDay === date}
                           className="flex-1 bg-teal-600 hover:bg-teal-700"
                         >
                           <Sparkles className="mr-2 h-4 w-4" />
-                          {isGenerating ? "Generating..." : "Generate Report"}
+                          {generatingDay === date ? "Generating..." : "Generate"}
                         </Button>
-                        <Button onClick={saveReport} disabled={isSaving} variant="outline">
+                        <Button onClick={() => saveReport(date)} disabled={savingDay === date} variant="outline">
                           <Save className="mr-2 h-4 w-4" />
-                          {isSaving ? "Saving..." : "Save"}
+                          {savingDay === date ? "Saving..." : "Save"}
                         </Button>
                       </div>
-                    )}
+                    </div>
                   </div>
-
-                  <div className="lg:sticky lg:top-24 lg:self-start">
-                    <Card className="bg-white shadow-sm border-slate-200 sticky top-24">
-                      <CardHeader className="pb-3">
-                        <div className="flex items-center justify-between">
-                          <CardTitle className="text-lg flex items-center gap-2">
-                            <FileText className="h-5 w-5 text-teal-600" />
-                            Generated Report
-                          </CardTitle>
-                          <div className="flex items-center gap-2">
-                            {hasReport && (
-                              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
-                                Saved
-                              </Badge>
-                            )}
-                            {hasReport && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={copyToClipboard}
-                                className="h-8 w-8 p-0"
-                                title="Copy to clipboard"
-                              >
-                                {copied ? (
-                                  <Check className="h-4 w-4 text-emerald-500" />
-                                ) : (
-                                  <Copy className="h-4 w-4" />
-                                )}
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      </CardHeader>
-                      <CardContent>
-                        {hasReport ? (
-                          <Textarea
-                            value={report.generatedReport}
-                            onChange={(e) => {
-                              const newReports = { ...weekReports }
-                              newReports[selectedDay].generatedReport = e.target.value
-                              setWeekReports(newReports)
-                            }}
-                            className="min-h-[300px] font-mono text-sm leading-relaxed resize-none bg-slate-50"
-                            disabled={!isCurrentWeek}
-                          />
-                        ) : (
-                          <div className="min-h-[300px] flex items-center justify-center text-center p-8 border-2 border-dashed rounded-lg bg-slate-50">
-                            <div className="space-y-3">
-                              <Sparkles className="h-12 w-12 mx-auto text-slate-300" />
-                              <p className="text-slate-500">
-                                Select activities and click "Generate Report" to create your daily report
-                              </p>
-                            </div>
-                          </div>
-                        )}
-                      </CardContent>
-                    </Card>
-                  </div>
-                </div>
-              </TabsContent>
+                </CardContent>
+              </Card>
             )
           })}
-        </Tabs>
+        </div>
+
       </main>
     </div>
   )
