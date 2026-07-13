@@ -1,0 +1,53 @@
+{
+  "users": [
+    {
+      "id": "user-demo",
+      "username": "demo",
+      "pin": null,
+      "full_name": "Demo User",
+      "role": "user",
+      "is_admin": false,
+      "is_active": true,
+      "created_at": "2026-07-13T00:00:00.000Z",
+      "last_login": null
+    },
+    {
+      "id": "user-admin",
+      "username": "admin",
+      "pin": null,
+      "full_name": "Admin",
+      "role": "admin",
+      "is_admin": true,
+      "is_active": true,
+      "created_at": "2026-07-13T00:00:00.000Z",
+      "last_login": null
+    }
+  ],
+  "recommendedActivities": [
+    {
+      "id": "activity-code-review",
+      "name": "Code review and QA",
+      "description": "Reviewed changes, validated behavior, or tested deliverables.",
+      "is_active": true,
+      "created_at": "2026-07-13T00:00:00.000Z",
+      "updated_at": "2026-07-13T00:00:00.000Z"
+    },
+    {
+      "id": "activity-client-reporting",
+      "name": "Client report updates",
+      "description": "Prepared or updated client-facing status and reporting materials.",
+      "is_active": true,
+      "created_at": "2026-07-13T00:00:00.000Z",
+      "updated_at": "2026-07-13T00:00:00.000Z"
+    },
+    {
+      "id": "activity-planning",
+      "name": "Planning and follow-up",
+      "description": "Planned next work, followed up on open items, or aligned with teammates.",
+      "is_active": true,
+      "created_at": "2026-07-13T00:00:00.000Z",
+      "updated_at": "2026-07-13T00:00:00.000Z"
+    }
+  ],
+  "reports": []
+}
