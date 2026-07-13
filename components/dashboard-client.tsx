@@ -83,6 +83,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   const [savingDay, setSavingDay] = useState<string | null>(null)
   const [generatingDay, setGeneratingDay] = useState<string | null>(null)
   const [copiedDay, setCopiedDay] = useState<string | null>(null)
+  const [editingHoursDay, setEditingHoursDay] = useState<string | null>(null)
 
   const weekDays = useMemo(() => getWeekDays(currentWeekStart), [currentWeekStart])
   const weekStart = formatDate(currentWeekStart)
@@ -454,7 +455,42 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                     </CardTitle>
                     <div className="flex items-center gap-2">
                       {isActive && <Badge className="border-teal-200 bg-teal-100 text-teal-700">Active</Badge>}
-                      <Badge variant="outline">{report.total_hours.toFixed(1)}h</Badge>
+                      {editingHoursDay === date ? (
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={report.total_hours}
+                          autoFocus
+                          onClick={(event) => event.stopPropagation()}
+                          onChange={(event) =>
+                            updateDay(date, (draft) => ({
+                              ...draft,
+                              total_hours: Number.parseFloat(event.target.value) || 0,
+                            }))
+                          }
+                          onBlur={() => setEditingHoursDay(null)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === "Escape") {
+                              event.currentTarget.blur()
+                            }
+                          }}
+                          className="h-8 w-20 bg-white text-sm"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            setActiveDay(date)
+                            setEditingHoursDay(date)
+                          }}
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
+                          title="Edit total hours"
+                        >
+                          {report.total_hours.toFixed(1)}h
+                        </button>
+                      )}
                       {hasReport && <Badge className="bg-emerald-100 text-emerald-700">Saved</Badge>}
                     </div>
                   </div>
@@ -462,26 +498,6 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                 <CardContent>
                   <div className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]">
                     <div className="space-y-4">
-                      <div className="max-w-xs">
-                        <Label htmlFor={`${date}-hours`} className="text-sm font-medium text-slate-700">
-                          Total Hours
-                        </Label>
-                        <Input
-                          id={`${date}-hours`}
-                          type="number"
-                          min="0"
-                          step="0.5"
-                          value={report.total_hours}
-                          onChange={(event) =>
-                            updateDay(date, (draft) => ({
-                              ...draft,
-                              total_hours: Number.parseFloat(event.target.value) || 0,
-                            }))
-                          }
-                          className="mt-2 h-9 bg-white text-sm"
-                        />
-                      </div>
-
                       <div>
                         <Label className="text-sm font-medium text-slate-700">Selected Recommended Activities</Label>
                         {report.selected_activities.length > 0 ? (

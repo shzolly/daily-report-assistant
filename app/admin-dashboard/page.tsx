@@ -3,6 +3,8 @@ import { getAdminData } from "@/lib/file-db"
 import { redirect } from "next/navigation"
 import AdminDashboardClient from "@/components/admin-dashboard-client"
 
+export const dynamic = "force-dynamic"
+
 type AdminDashboardPageProps = {
   searchParams: Promise<{
     user?: string
