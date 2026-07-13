@@ -52,7 +52,10 @@ type Database = {
   reports: DayReport[]
 }
 
-const dbPath = path.join(process.cwd(), "data", "database.json")
+const seedDbPath = path.join(process.cwd(), "data", "database.json")
+const writableDbPath = process.env.VERCEL
+  ? path.join("/tmp", "daily-report-assistant-database.json")
+  : seedDbPath
 
 const now = () => new Date().toISOString()
 
@@ -114,24 +117,37 @@ function defaultDatabase(): Database {
 }
 
 async function readDatabase(): Promise<Database> {
+  const defaultDb = defaultDatabase()
+
   try {
-    const contents = await readFile(dbPath, "utf8")
+    const contents = await readFile(writableDbPath, "utf8")
     const parsed = JSON.parse(contents) as Partial<Database>
     return {
-      users: parsed.users || defaultDatabase().users,
+      users: parsed.users || defaultDb.users,
       recommendedActivities: parsed.recommendedActivities || [],
       reports: parsed.reports || [],
     }
   } catch {
-    const db = defaultDatabase()
-    await writeDatabase(db)
-    return db
+    try {
+      const contents = await readFile(seedDbPath, "utf8")
+      const parsed = JSON.parse(contents) as Partial<Database>
+      const db = {
+        users: parsed.users || defaultDb.users,
+        recommendedActivities: parsed.recommendedActivities || defaultDb.recommendedActivities,
+        reports: parsed.reports || [],
+      }
+      await writeDatabase(db).catch(() => {})
+      return db
+    } catch {
+      await writeDatabase(defaultDb).catch(() => {})
+      return defaultDb
+    }
   }
 }
 
 async function writeDatabase(db: Database) {
-  await mkdir(path.dirname(dbPath), { recursive: true })
-  await writeFile(dbPath, `${JSON.stringify(db, null, 2)}\n`, "utf8")
+  await mkdir(path.dirname(writableDbPath), { recursive: true })
+  await writeFile(writableDbPath, `${JSON.stringify(db, null, 2)}\n`, "utf8")
 }
 
 export async function getUserById(id: string) {
