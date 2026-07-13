@@ -11,7 +11,9 @@ Daily Report Assistant is a Next.js app for collecting daily work activity and t
 - Admin management moved to `/admin-dashboard`.
 - The homepage demo button now opens `/demo`.
 - Updated the UI toward a cleaner modern productivity style.
-- Added backward-compatible loading for older weekly report records that use `day_of_week`.
+- Replaced Supabase with a local JSON file store at `data/database.json`.
+- Reworked daily entry so the full Monday-Friday week is completed on one screen.
+- Replaced categories with admin-managed recommended activities plus optional free-text activities.
 
 ## Key Features
 
@@ -19,9 +21,10 @@ Daily Report Assistant is a Next.js app for collecting daily work activity and t
 
 - Personalized URL access, for example `/demo` or `/lei`
 - Monday-Friday weekly navigation
-- Activity selection by category
-- Per-activity time tracking and notes
-- Blockers/risks and tomorrow-plan fields
+- Whole-week reporting on one screen
+- Recommended activity checklist maintained by admins
+- Optional free-text activities for each day
+- Editable total hours for each day, defaulting to 8 hours
 - AI-generated single-paragraph daily reports
 - Editable generated reports
 - Copy-to-clipboard support
@@ -42,8 +45,7 @@ From there, admins can:
 - Create users and assign roles
 - See each user's personalized access URL
 - Activate or deactivate users
-- Manage activity categories
-- Manage activities
+- Manage recommended activities
 - View submitted reports
 
 ## Routes
@@ -66,44 +68,25 @@ From there, admins can:
 - TypeScript
 - Tailwind CSS 4
 - Radix UI and shadcn-style UI components
-- Supabase PostgreSQL
+- Local JSON file data store
 - Google Gemini via `@google/genai`
 - Vercel Analytics
 
 ## Data Model
 
-The app uses these main tables:
+The app stores data in `data/database.json`. If the file does not exist, the app creates it with demo/admin users and starter recommended activities.
 
 - `users`: username, full name, role/admin status, active status
-- `categories`: activity category definitions
-- `activities`: activities assigned to categories
-- `reports`: daily or legacy weekly report records
-- `report_activities`: selected activities, notes, hours, and day-of-week metadata
+- `recommendedActivities`: activity checklist definitions shown on every weekday
+- `reports`: one daily report per user/date, including checked activities, optional activities, total hours, and generated report text
 
-The legacy `pin` column may still exist in older databases, but it is no longer used for access.
-
-## Database Setup
-
-Run the SQL scripts in `scripts/` in order when setting up a fresh Supabase database. For existing installs that are moving from PIN access to URL access, make sure to run:
-
-```text
-scripts/011_url_based_access.sql
-```
-
-That migration makes the legacy `pin` field nullable and documents the new URL-based username behavior.
-
-You should create at least:
-
-- A `demo` user for the homepage demo button
-- An `admin` user with `is_admin = true` if you want `/admin` to open the admin user's dashboard
+The app seeds a `demo` user and an `admin` user automatically. Admin management is available at `/admin-dashboard?user=admin`.
 
 ## Environment Variables
 
 Create `.env.local`:
 
 ```env
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 GEMINI_API_KEY=your_gemini_api_key
 ```
 

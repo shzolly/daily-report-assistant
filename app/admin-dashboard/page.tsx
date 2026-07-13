@@ -1,5 +1,5 @@
 import { getCurrentUser, getUserByUsername } from "@/lib/auth"
-import { createClient } from "@/lib/supabase/server"
+import { getAdminData } from "@/lib/file-db"
 import { redirect } from "next/navigation"
 import AdminDashboardClient from "@/components/admin-dashboard-client"
 
@@ -18,32 +18,18 @@ export default async function AdminDashboardPage({ searchParams }: AdminDashboar
   }
   const activeAdmin = currentUser!
 
-  const supabase = await createClient()
-
-  const { data: usersData } = await supabase.from("users").select("*").order("created_at", { ascending: false })
-
-  const users = (usersData || []).map((user: any) => ({
+  const { users: usersData, recommendedActivities, reports } = await getAdminData()
+  const users = usersData.map((user) => ({
     ...user,
     role: user.is_admin ? "admin" : "user",
   }))
 
-  const { data: categories } = await supabase
-    .from("categories")
-    .select("*, activities(*)")
-    .order("created_at", { ascending: false })
-
-  const { data: reports } = await supabase
-    .from("reports")
-    .select("*, users(id, username, full_name)")
-    .order("week_start_date", { ascending: false })
-    .limit(100)
-
   return (
     <AdminDashboardClient
       currentUser={activeAdmin}
-      users={users || []}
-      categories={categories || []}
-      reports={reports || []}
+      users={users}
+      recommendedActivities={recommendedActivities}
+      reports={reports}
     />
   )
 }

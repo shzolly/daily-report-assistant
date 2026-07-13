@@ -1,7 +1,9 @@
 import DashboardClient from "@/components/dashboard-client"
 import { getUserByUsername } from "@/lib/auth"
-import { createClient } from "@/lib/supabase/server"
+import { listRecommendedActivities } from "@/lib/file-db"
 import { redirect } from "next/navigation"
+
+export const dynamic = "force-dynamic"
 
 export default async function AdminUserDashboardPage() {
   const user = await getUserByUsername("admin")
@@ -10,8 +12,7 @@ export default async function AdminUserDashboardPage() {
     redirect("/demo")
   }
 
-  const supabase = await createClient()
-  const { data: categories } = await supabase.from("categories").select("*, activities(*)").eq("is_active", true)
+  const recommendedActivities = await listRecommendedActivities(true)
 
-  return <DashboardClient user={user} categories={categories || []} />
+  return <DashboardClient user={user} recommendedActivities={recommendedActivities} />
 }

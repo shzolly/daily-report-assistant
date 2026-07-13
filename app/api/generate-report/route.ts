@@ -3,29 +3,23 @@ import { GoogleGenAI } from "@google/genai"
 const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" })
 
 export async function POST(req: Request) {
-  const { activities, blockers, tomorrowPlan, date } = await req.json()
+  const { activities, optionalActivities } = await req.json()
 
   const activitiesText = activities
     .map((act: any) => {
-      let text = `${act.activity}`
-      if (act.note) text += `: ${act.note}`
-      if (act.timeSpent && act.timeSpent > 0) text += ` (${act.timeSpent}h)`
-      return text
+      const description = act.description?.trim()
+      return description ? `${act.activity}: ${description}` : `${act.activity}`
     })
-    .join(", ")
-
-  const totalHours = activities.reduce((sum: number, act: any) => sum + (act.timeSpent || 0), 0)
+    .join("; ")
+  const optionalText = optionalActivities?.trim() ? `Additional activities: ${optionalActivities.trim()}` : ""
 
   const prompt = `You are a helpful assistant that writes professional daily reports for software developers. 
 Based on the following activities, create a concise single-paragraph daily report (no bullet points, no lists) that a manager can quickly read and understand.
 
-Total Time: ${totalHours > 0 ? `${totalHours} hours` : "Not specified"}
-Activities: ${activitiesText}
+Selected activity details: ${activitiesText || "None"}
+${optionalText}
 
-${blockers ? `Blockers/Risks: ${blockers}` : ""}
-${tomorrowPlan ? `Plan for Tomorrow: ${tomorrowPlan}` : ""}
-
-Write as ONE CONTINUOUS PARAGRAPH - no date, no line breaks, no bullet points, no dashes. Include all activities and be professional and concise. Start directly with the content.`
+Write as ONE CONTINUOUS PARAGRAPH - no date, no line breaks, no bullet points, no dashes. Do not mention hours, duration, or total time. Include all activities and be professional and concise. Start directly with the content.`
 
   try {
     const response = await client.models.generateContent({

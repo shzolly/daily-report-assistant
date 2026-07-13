@@ -1,19 +1,7 @@
-import { createClient } from "@/lib/supabase/server"
 import { cookies } from "next/headers"
+import { getUserById, getUserByUsername as findUserByUsername, type AppUser } from "@/lib/file-db"
 
-type User = {
-  id: string
-  username: string
-  pin: string | null
-  full_name: string | null
-  role: string
-  is_admin: boolean
-  is_active: boolean
-  created_at: string
-  last_login: string | null
-}
-
-export async function getCurrentUser(): Promise<User | null> {
+export async function getCurrentUser(): Promise<AppUser | null> {
   const cookieStore = await cookies()
   const userId = cookieStore.get("user_id")?.value
 
@@ -21,38 +9,14 @@ export async function getCurrentUser(): Promise<User | null> {
     return null
   }
 
-  const supabase = await createClient()
-
-  const { data: user, error } = await supabase
-    .from("users")
-    .select("*")
-    .eq("id", userId)
-    .single()
-
-  if (error || !user) {
-    return null
-  }
-
-  return user as User
+  return getUserById(userId)
 }
 
-export async function getUserByUsername(username: string): Promise<User | null> {
-  const supabase = await createClient()
-
-  const { data: user, error } = await supabase
-    .from("users")
-    .select("*")
-    .eq("username", username.toLowerCase())
-    .single()
-
-  if (error || !user) {
-    return null
-  }
-
-  return user as User
+export async function getUserByUsername(username: string): Promise<AppUser | null> {
+  return findUserByUsername(username)
 }
 
-export async function requireAuth(): Promise<User> {
+export async function requireAuth(): Promise<AppUser> {
   const user = await getCurrentUser()
   if (!user) {
     throw new Error("Unauthorized")
@@ -60,7 +24,7 @@ export async function requireAuth(): Promise<User> {
   return user
 }
 
-export async function requireAdmin(): Promise<User> {
+export async function requireAdmin(): Promise<AppUser> {
   const user = await requireAuth()
   if (!user.is_admin) {
     throw new Error("Admin access required")
