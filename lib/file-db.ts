@@ -56,8 +56,45 @@ const seedDbPath = path.join(process.cwd(), "data", "database.json")
 const writableDbPath = process.env.VERCEL
   ? path.join("/tmp", "daily-report-assistant-database.json")
   : seedDbPath
+const kvDatabaseKey = "daily-report-assistant:database"
 
 const now = () => new Date().toISOString()
+
+function hasKvConfig() {
+  return Boolean(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN)
+}
+
+async function kvCommand<T>(command: unknown[]): Promise<T | null> {
+  if (!hasKvConfig()) {
+    return null
+  }
+
+  const response = await fetch(process.env.KV_REST_API_URL!, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.KV_REST_API_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(command),
+    cache: "no-store",
+  })
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => "")
+    throw new Error(`KV request failed: ${response.status} ${errorText}`)
+  }
+
+  const data = (await response.json()) as { result?: T }
+  return data.result ?? null
+}
+
+function normalizeDatabase(parsed: Partial<Database>, fallback = defaultDatabase()): Database {
+  return {
+    users: parsed.users || fallback.users,
+    recommendedActivities: parsed.recommendedActivities || fallback.recommendedActivities,
+    reports: parsed.reports || [],
+  }
+}
 
 function defaultDatabase(): Database {
   const createdAt = now()
@@ -119,33 +156,46 @@ function defaultDatabase(): Database {
 async function readDatabase(): Promise<Database> {
   const defaultDb = defaultDatabase()
 
+  if (hasKvConfig()) {
+    const stored = await kvCommand<string | Database>(["GET", kvDatabaseKey])
+
+    if (stored) {
+      const parsed = typeof stored === "string" ? (JSON.parse(stored) as Partial<Database>) : stored
+      return normalizeDatabase(parsed, defaultDb)
+    }
+
+    const seeded = await readSeedDatabase(defaultDb)
+    await writeDatabase(seeded)
+    return seeded
+  }
+
   try {
     const contents = await readFile(writableDbPath, "utf8")
     const parsed = JSON.parse(contents) as Partial<Database>
-    return {
-      users: parsed.users || defaultDb.users,
-      recommendedActivities: parsed.recommendedActivities || [],
-      reports: parsed.reports || [],
-    }
+    return normalizeDatabase(parsed, defaultDb)
   } catch {
-    try {
-      const contents = await readFile(seedDbPath, "utf8")
-      const parsed = JSON.parse(contents) as Partial<Database>
-      const db = {
-        users: parsed.users || defaultDb.users,
-        recommendedActivities: parsed.recommendedActivities || defaultDb.recommendedActivities,
-        reports: parsed.reports || [],
-      }
-      await writeDatabase(db).catch(() => {})
-      return db
-    } catch {
-      await writeDatabase(defaultDb).catch(() => {})
-      return defaultDb
-    }
+    const db = await readSeedDatabase(defaultDb)
+    await writeDatabase(db).catch(() => {})
+    return db
+  }
+}
+
+async function readSeedDatabase(defaultDb = defaultDatabase()): Promise<Database> {
+  try {
+    const contents = await readFile(seedDbPath, "utf8")
+    const parsed = JSON.parse(contents) as Partial<Database>
+    return normalizeDatabase(parsed, defaultDb)
+  } catch {
+    return defaultDb
   }
 }
 
 async function writeDatabase(db: Database) {
+  if (hasKvConfig()) {
+    await kvCommand(["SET", kvDatabaseKey, JSON.stringify(db)])
+    return
+  }
+
   await mkdir(path.dirname(writableDbPath), { recursive: true })
   await writeFile(writableDbPath, `${JSON.stringify(db, null, 2)}\n`, "utf8")
 }

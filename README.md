@@ -74,7 +74,7 @@ From there, admins can:
 
 ## Data Model
 
-The app stores data in `data/database.json`. If the file does not exist, the app creates it with demo/admin users and starter recommended activities.
+The app uses `data/database.json` as local storage and as seed data. On Vercel, configure Vercel KV/Upstash Redis so writes persist across serverless invocations.
 
 - `users`: username, full name, role/admin status, active status
 - `recommendedActivities`: activity checklist definitions shown on every weekday
@@ -88,7 +88,11 @@ Create `.env.local`:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
+KV_REST_API_URL=your_vercel_kv_or_upstash_rest_url
+KV_REST_API_TOKEN=your_vercel_kv_or_upstash_rest_token
 ```
+
+Without the KV variables, Vercel can load the seeded demo/admin data but saved users, activities, and reports are only temporary.
 
 ## Development
 
