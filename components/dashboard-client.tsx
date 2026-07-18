@@ -20,6 +20,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import type { AppUser, DayReport, RecommendedActivity } from "@/lib/file-db"
@@ -318,12 +319,6 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
     setCurrentWeekStart(nextStart)
   }
 
-  function getActivityName(activityId: string) {
-    return recommendedActivities.find((activity) => activity.id === activityId)?.name || "Recommended activity"
-  }
-
-  const activeReport = weekReports[activeDay] || buildEmptyDay(parseDate(activeDay))
-
   return (
     <div className="app-shell min-h-screen">
       <header className="sticky top-0 z-50 border-b border-slate-200/80 bg-white/85 shadow-sm backdrop-blur-xl">
@@ -375,219 +370,207 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
           </Button>
         </div>
 
-        <Card className="mb-5 border-slate-200 bg-white shadow-sm">
-          <CardHeader className="pb-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <CardTitle className="flex items-center gap-2 text-lg">
-                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                Recommended Activities
-              </CardTitle>
-              <Badge variant="outline">
-                Adding to {activeReport.dayName}, {parseDate(activeDay).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {recommendedActivities.length > 0 ? (
-              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                {recommendedActivities.map((activity) => {
-                  const selected = activeReport.selected_activities.some((item) => item.activityId === activity.id)
-                  return (
-                    <div
-                      key={activity.id}
-                      className={`rounded-md border p-3 transition ${
-                        selected ? "border-teal-300 bg-teal-50" : "border-slate-200 bg-white"
-                      }`}
-                    >
-                      <div className="flex items-start gap-3">
-                        <Checkbox
-                          id={`recommended-${activity.id}`}
-                          checked={selected}
-                          onCheckedChange={() => toggleActivity(activeDay, activity.id)}
-                          className="mt-1 border-slate-300"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <Label htmlFor={`recommended-${activity.id}`} className="cursor-pointer text-sm">
-                            {activity.name}
-                          </Label>
-                          {activity.description && (
-                            <p className="mt-1 text-xs leading-5 text-slate-500">{activity.description}</p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                <AlertCircle className="h-4 w-4" />
-                No recommended activities are active. Add them from the admin dashboard.
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <Tabs value={activeDay} onValueChange={setActiveDay} className="space-y-4">
+          <TabsList className="grid h-auto w-full grid-cols-5 gap-1 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm">
+            {weekDays.map((day) => {
+              const date = formatDate(day)
+              const report = weekReports[date] || buildEmptyDay(day)
+              const hasReport = Boolean(report.generated_report)
+              const isToday = date === formatDate(new Date())
 
-        <div className="space-y-5">
+              return (
+                <TabsTrigger
+                  key={date}
+                  value={date}
+                  className="relative h-auto flex-col gap-1 rounded-md px-2 py-2 data-[state=active]:bg-teal-600 data-[state=active]:text-white data-[state=active]:shadow-sm"
+                >
+                  <span className="text-xs font-medium">
+                    {day.toLocaleDateString("en-US", { weekday: "short" })}
+                  </span>
+                  <span className="text-lg font-semibold leading-none">{day.getDate()}</span>
+                  <span className="text-[11px] opacity-80">{report.total_hours.toFixed(1)}h</span>
+                  {(hasReport || isToday) && (
+                    <span
+                      className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${
+                        hasReport ? "bg-emerald-400" : "bg-amber-400"
+                      }`}
+                    />
+                  )}
+                </TabsTrigger>
+              )
+            })}
+          </TabsList>
+
           {weekDays.map((day) => {
             const date = formatDate(day)
             const report = weekReports[date] || buildEmptyDay(day)
             const hasReport = Boolean(report.generated_report)
-            const isActive = date === activeDay
 
             return (
-              <Card
-                key={date}
-                className={`border bg-white shadow-sm transition ${
-                  isActive ? "border-teal-300 ring-2 ring-teal-100" : "border-slate-200"
-                }`}
-                onClick={() => setActiveDay(date)}
-                onFocusCapture={() => setActiveDay(date)}
-              >
-                <CardHeader className="pb-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <CardTitle className="flex items-center gap-2 text-lg">
-                      <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                      {report.dayName}
-                      <span className="text-sm font-normal text-slate-500">
-                        {day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                      </span>
-                    </CardTitle>
-                    <div className="flex items-center gap-2">
-                      {isActive && <Badge className="border-teal-200 bg-teal-100 text-teal-700">Active</Badge>}
-                      {editingHoursDay === date ? (
-                        <Input
-                          type="number"
-                          min="0"
-                          step="0.5"
-                          value={report.total_hours}
-                          autoFocus
-                          onClick={(event) => event.stopPropagation()}
-                          onChange={(event) =>
-                            updateDay(date, (draft) => ({
-                              ...draft,
-                              total_hours: Number.parseFloat(event.target.value) || 0,
-                            }))
-                          }
-                          onBlur={() => setEditingHoursDay(null)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter" || event.key === "Escape") {
-                              event.currentTarget.blur()
-                            }
-                          }}
-                          className="h-8 w-20 bg-white text-sm"
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            setActiveDay(date)
-                            setEditingHoursDay(date)
-                          }}
-                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
-                          title="Edit total hours"
-                        >
-                          {report.total_hours.toFixed(1)}h
-                        </button>
-                      )}
-                      {hasReport && <Badge className="bg-emerald-100 text-emerald-700">Saved</Badge>}
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]">
-                    <div className="space-y-4">
-                      <div>
-                        <Label className="text-sm font-medium text-slate-700">Selected Recommended Activities</Label>
-                        {report.selected_activities.length > 0 ? (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {report.selected_activities.map((activity) => (
-                              <Button
-                                key={activity.activityId}
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  toggleActivity(date, activity.activityId)
-                                }}
-                                className="h-auto min-h-8 justify-start whitespace-normal border-teal-200 bg-teal-50 px-3 py-1.5 text-left text-teal-800 hover:bg-teal-100"
-                              >
-                                {getActivityName(activity.activityId)}
-                              </Button>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="mt-3 rounded-md border border-dashed border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
-                            Select activities from the recommended section above.
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                          <Label htmlFor={`${date}-optional`} className="text-sm font-medium text-slate-700">
-                            Optional Activities
-                          </Label>
-                          <Textarea
-                            id={`${date}-optional`}
-                            placeholder="Anything else you worked on..."
-                            value={report.optional_activities}
+              <TabsContent key={date} value={date}>
+                <Card className="border border-slate-200 bg-white shadow-sm">
+                  <CardHeader className="pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <CardTitle className="flex items-center gap-2 text-lg">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                        {report.dayName}
+                        <span className="text-sm font-normal text-slate-500">
+                          {day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                        </span>
+                      </CardTitle>
+                      <div className="flex items-center gap-2">
+                        <Badge className="border-teal-200 bg-teal-100 text-teal-700">Active</Badge>
+                        {editingHoursDay === date ? (
+                          <Input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            value={report.total_hours}
+                            autoFocus
                             onChange={(event) =>
-                              updateDay(date, (draft) => ({ ...draft, optional_activities: event.target.value }))
+                              updateDay(date, (draft) => ({
+                                ...draft,
+                                total_hours: Number.parseFloat(event.target.value) || 0,
+                              }))
                             }
-                            className="mt-2 resize-none"
-                            rows={3}
+                            onBlur={() => setEditingHoursDay(null)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === "Escape") {
+                                event.currentTarget.blur()
+                              }
+                            }}
+                            className="h-8 w-20 bg-white text-sm"
                           />
-                      </div>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <Label className="flex items-center gap-2 text-sm font-medium text-slate-700">
-                          <FileText className="h-4 w-4 text-teal-600" />
-                          Generated Report
-                        </Label>
-                        {hasReport && (
-                          <Button variant="ghost" size="sm" onClick={() => copyToClipboard(date)} className="h-8 w-8 p-0">
-                            {copiedDay === date ? (
-                              <Check className="h-4 w-4 text-emerald-500" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                          </Button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setEditingHoursDay(date)}
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
+                            title="Edit total hours"
+                          >
+                            {report.total_hours.toFixed(1)}h
+                          </button>
                         )}
-                      </div>
-                      <AutoResizeTextarea
-                        placeholder="Generate a report or write your own."
-                        value={report.generated_report}
-                        onChange={(event) =>
-                          updateDay(date, (draft) => ({ ...draft, generated_report: event.target.value }))
-                        }
-                        minHeight={160}
-                        className="resize-none bg-slate-50 font-mono text-sm leading-relaxed"
-                      />
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={() => generateReport(date)}
-                          disabled={generatingDay === date}
-                          className="flex-1 bg-teal-600 hover:bg-teal-700"
-                        >
-                          <Sparkles className="mr-2 h-4 w-4" />
-                          {generatingDay === date ? "Generating..." : "Generate"}
-                        </Button>
-                        <Button onClick={() => saveReport(date)} disabled={savingDay === date} variant="outline">
-                          <Save className="mr-2 h-4 w-4" />
-                          {savingDay === date ? "Saving..." : "Save"}
-                        </Button>
+                        {hasReport && <Badge className="bg-emerald-100 text-emerald-700">Saved</Badge>}
                       </div>
                     </div>
-                  </div>
-                </CardContent>
-              </Card>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]">
+                      <div className="space-y-4">
+                        <div>
+                          <Label className="text-sm font-medium text-slate-700">Recommended Activities</Label>
+                          {recommendedActivities.length > 0 ? (
+                            <div className="mt-3 grid gap-3 md:grid-cols-2">
+                              {recommendedActivities.map((activity) => {
+                                const selected = report.selected_activities.some(
+                                  (item) => item.activityId === activity.id,
+                                )
+
+                                return (
+                                  <div
+                                    key={activity.id}
+                                    className={`rounded-md border p-3 transition ${
+                                      selected ? "border-teal-300 bg-teal-50" : "border-slate-200 bg-white"
+                                    }`}
+                                  >
+                                    <div className="flex items-start gap-3">
+                                      <Checkbox
+                                        id={`${date}-recommended-${activity.id}`}
+                                        checked={selected}
+                                        onCheckedChange={() => toggleActivity(date, activity.id)}
+                                        className="mt-1 border-slate-300"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <Label
+                                          htmlFor={`${date}-recommended-${activity.id}`}
+                                          className="cursor-pointer text-sm"
+                                        >
+                                          {activity.name}
+                                        </Label>
+                                        {activity.description && (
+                                          <p className="mt-1 text-xs leading-5 text-slate-500">
+                                            {activity.description}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          ) : (
+                            <div className="mt-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                              <AlertCircle className="h-4 w-4" />
+                              No recommended activities are active. Add them from the admin dashboard.
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                            <Label htmlFor={`${date}-optional`} className="text-sm font-medium text-slate-700">
+                              Optional Activities
+                            </Label>
+                            <Textarea
+                              id={`${date}-optional`}
+                              placeholder="Anything else you worked on..."
+                              value={report.optional_activities}
+                              onChange={(event) =>
+                                updateDay(date, (draft) => ({ ...draft, optional_activities: event.target.value }))
+                              }
+                              className="mt-2 resize-none"
+                              rows={3}
+                            />
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                            <FileText className="h-4 w-4 text-teal-600" />
+                            Generated Report
+                          </Label>
+                          {hasReport && (
+                            <Button variant="ghost" size="sm" onClick={() => copyToClipboard(date)} className="h-8 w-8 p-0">
+                              {copiedDay === date ? (
+                                <Check className="h-4 w-4 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-4 w-4" />
+                              )}
+                            </Button>
+                          )}
+                        </div>
+                        <AutoResizeTextarea
+                          placeholder="Generate a report or write your own."
+                          value={report.generated_report}
+                          onChange={(event) =>
+                            updateDay(date, (draft) => ({ ...draft, generated_report: event.target.value }))
+                          }
+                          minHeight={160}
+                          className="resize-none bg-slate-50 font-mono text-sm leading-relaxed"
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            onClick={() => generateReport(date)}
+                            disabled={generatingDay === date}
+                            className="flex-1 bg-teal-600 hover:bg-teal-700"
+                          >
+                            <Sparkles className="mr-2 h-4 w-4" />
+                            {generatingDay === date ? "Generating..." : "Generate"}
+                          </Button>
+                          <Button onClick={() => saveReport(date)} disabled={savingDay === date} variant="outline">
+                            <Save className="mr-2 h-4 w-4" />
+                            {savingDay === date ? "Saving..." : "Save"}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              </TabsContent>
             )
           })}
-        </div>
+        </Tabs>
 
       </main>
     </div>
