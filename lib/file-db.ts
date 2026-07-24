@@ -60,6 +60,10 @@ const kvDatabaseKey = "daily-report-assistant:database"
 
 const now = () => new Date().toISOString()
 
+function sortActivitiesByName(activities: RecommendedActivity[]) {
+  return [...activities].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+}
+
 function hasKvConfig() {
   return Boolean(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN)
 }
@@ -214,7 +218,7 @@ export async function getAdminData() {
   const db = await readDatabase()
   return {
     users: [...db.users].sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    recommendedActivities: [...db.recommendedActivities].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    recommendedActivities: sortActivitiesByName(db.recommendedActivities),
     reports: [...db.reports]
       .sort((a, b) => b.report_date.localeCompare(a.report_date))
       .map((report) => ({
@@ -228,7 +232,7 @@ export async function listRecommendedActivities(activeOnly = false) {
   const db = await readDatabase()
   return db.recommendedActivities
     .filter((activity) => !activeOnly || activity.is_active)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
 }
 
 export async function getWeekReports(userId: string, weekStart: string, weekEnd: string) {

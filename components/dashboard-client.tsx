@@ -22,6 +22,11 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import {
+  getActivityCategoryLabel,
+  getActivityCategoryStyleMap,
+  getActivityCategoryStyles,
+} from "@/lib/activity-colors"
 import { useToast } from "@/hooks/use-toast"
 import type { AppUser, DayReport, RecommendedActivity } from "@/lib/file-db"
 
@@ -87,6 +92,10 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   const [editingHoursDay, setEditingHoursDay] = useState<string | null>(null)
 
   const weekDays = useMemo(() => getWeekDays(currentWeekStart), [currentWeekStart])
+  const activityCategoryStyleMap = useMemo(
+    () => getActivityCategoryStyleMap(recommendedActivities.map((activity) => activity.name)),
+    [recommendedActivities],
+  )
   const weekStart = formatDate(currentWeekStart)
   const weekEnd = formatDate(weekDays[4])
   const isCurrentWeek = formatDate(getMonday(new Date())) === weekStart
@@ -456,22 +465,22 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                     </div>
                   </CardHeader>
                   <CardContent>
-                    <div className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]">
-                      <div className="space-y-4">
+                    <div className="space-y-4">
                         <div>
                           <Label className="text-sm font-medium text-slate-700">Recommended Activities</Label>
                           {recommendedActivities.length > 0 ? (
-                            <div className="mt-3 grid gap-3 md:grid-cols-2">
+                            <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                               {recommendedActivities.map((activity) => {
                                 const selected = report.selected_activities.some(
                                   (item) => item.activityId === activity.id,
                                 )
+                                const categoryStyles = getActivityCategoryStyles(activity.name, activityCategoryStyleMap)
 
                                 return (
                                   <div
                                     key={activity.id}
                                     className={`rounded-md border p-3 transition ${
-                                      selected ? "border-teal-300 bg-teal-50" : "border-slate-200 bg-white"
+                                      selected ? categoryStyles.selectedTile : categoryStyles.tile
                                     }`}
                                   >
                                     <div className="flex items-start gap-3">
@@ -482,12 +491,17 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                                         className="mt-1 border-slate-300"
                                       />
                                       <div className="min-w-0 flex-1">
-                                        <Label
-                                          htmlFor={`${date}-recommended-${activity.id}`}
-                                          className="cursor-pointer text-sm"
-                                        >
-                                          {activity.name}
-                                        </Label>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <Label
+                                            htmlFor={`${date}-recommended-${activity.id}`}
+                                            className="cursor-pointer text-sm"
+                                          >
+                                            {activity.name}
+                                          </Label>
+                                          <Badge variant="outline" className={categoryStyles.badge}>
+                                            {getActivityCategoryLabel(activity.name)}
+                                          </Badge>
+                                        </div>
                                         {activity.description && (
                                           <p className="mt-1 text-xs leading-5 text-slate-500">
                                             {activity.description}
@@ -508,21 +522,20 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                         </div>
 
                         <div>
-                            <Label htmlFor={`${date}-optional`} className="text-sm font-medium text-slate-700">
-                              Optional Activities
-                            </Label>
-                            <Textarea
-                              id={`${date}-optional`}
-                              placeholder="Anything else you worked on..."
-                              value={report.optional_activities}
-                              onChange={(event) =>
-                                updateDay(date, (draft) => ({ ...draft, optional_activities: event.target.value }))
-                              }
-                              className="mt-2 resize-none"
-                              rows={3}
-                            />
+                          <Label htmlFor={`${date}-optional`} className="text-sm font-medium text-slate-700">
+                            Optional Activities
+                          </Label>
+                          <Textarea
+                            id={`${date}-optional`}
+                            placeholder="Anything else you worked on..."
+                            value={report.optional_activities}
+                            onChange={(event) =>
+                              updateDay(date, (draft) => ({ ...draft, optional_activities: event.target.value }))
+                            }
+                            className="mt-2 resize-none"
+                            rows={3}
+                          />
                         </div>
-                      </div>
 
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
