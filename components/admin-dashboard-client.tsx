@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Activity, ArrowLeft, Edit, Eye, FileText, Link2, Plus, Trash2, Users } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -22,6 +22,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
+import {
+  getActivityCategoryLabel,
+  getActivityCategoryStyleMap,
+  getActivityCategoryStyles,
+} from "@/lib/activity-colors"
 import type { AppUser, DayReport, RecommendedActivity } from "@/lib/file-db"
 
 type ReportWithUser = DayReport & {
@@ -59,6 +64,10 @@ export default function AdminDashboardClient({
     description: "",
     is_active: true,
   })
+  const activityCategoryStyleMap = useMemo(
+    () => getActivityCategoryStyleMap(recommendedActivities.map((activity) => activity.name)),
+    [recommendedActivities],
+  )
 
   async function runAdminAction(action: string, payload: unknown) {
     const response = await fetch("/api/admin-data", {
@@ -428,28 +437,39 @@ export default function AdminDashboardClient({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {recommendedActivities.map((activity) => (
-                      <TableRow key={activity.id}>
-                        <TableCell className="font-medium">{activity.name}</TableCell>
-                        <TableCell>{activity.description || "-"}</TableCell>
-                        <TableCell>
-                          <Badge variant={activity.is_active ? "default" : "destructive"}>
-                            {activity.is_active ? "Active" : "Inactive"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>{new Date(activity.updated_at).toLocaleDateString()}</TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-2">
-                            <Button variant="outline" size="sm" onClick={() => openActivityDialog("edit", activity)}>
-                              <Edit className="h-4 w-4" />
-                            </Button>
-                            <Button variant="destructive" size="sm" onClick={() => handleActivityDelete(activity.id)}>
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {recommendedActivities.map((activity) => {
+                      const categoryStyles = getActivityCategoryStyles(activity.name, activityCategoryStyleMap)
+
+                      return (
+                        <TableRow key={activity.id} className={categoryStyles.row}>
+                          <TableCell className="font-medium">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span>{activity.name}</span>
+                              <Badge variant="outline" className={categoryStyles.badge}>
+                                {getActivityCategoryLabel(activity.name)}
+                              </Badge>
+                            </div>
+                          </TableCell>
+                          <TableCell>{activity.description || "-"}</TableCell>
+                          <TableCell>
+                            <Badge variant={activity.is_active ? "default" : "destructive"}>
+                              {activity.is_active ? "Active" : "Inactive"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>{new Date(activity.updated_at).toLocaleDateString()}</TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-2">
+                              <Button variant="outline" size="sm" onClick={() => openActivityDialog("edit", activity)}>
+                                <Edit className="h-4 w-4" />
+                              </Button>
+                              <Button variant="destructive" size="sm" onClick={() => handleActivityDelete(activity.id)}>
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
                   </TableBody>
                 </Table>
               </CardContent>
