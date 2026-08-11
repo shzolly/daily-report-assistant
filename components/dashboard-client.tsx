@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import {
+  getActivityCategory,
   getActivityCategoryLabel,
   getActivityCategoryStyleMap,
   getActivityCategoryStyles,
@@ -96,6 +97,20 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
     () => getActivityCategoryStyleMap(recommendedActivities.map((activity) => activity.name)),
     [recommendedActivities],
   )
+  const recommendedActivityGroups = useMemo(() => {
+    const groups = new Map<string, RecommendedActivity[]>()
+
+    for (const activity of recommendedActivities) {
+      const category = getActivityCategory(activity.name)
+      groups.set(category, [...(groups.get(category) || []), activity])
+    }
+
+    return Array.from(groups.entries())
+      .sort(([firstCategory], [secondCategory]) =>
+        firstCategory.localeCompare(secondCategory, undefined, { sensitivity: "base" }),
+      )
+      .map(([category, activities]) => ({ category, activities }))
+  }, [recommendedActivities])
   const weekStart = formatDate(currentWeekStart)
   const weekEnd = formatDate(weekDays[4])
   const isCurrentWeek = formatDate(getMonday(new Date())) === weekStart
@@ -469,45 +484,44 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                         <div>
                           <Label className="text-sm font-medium text-slate-700">Recommended Activities</Label>
                           {recommendedActivities.length > 0 ? (
-                            <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                              {recommendedActivities.map((activity) => {
-                                const selected = report.selected_activities.some(
-                                  (item) => item.activityId === activity.id,
-                                )
-                                const categoryStyles = getActivityCategoryStyles(activity.name, activityCategoryStyleMap)
+                            <div className="mt-3 space-y-2">
+                              {recommendedActivityGroups.map(({ category, activities }) => {
+                                const categoryStyles = getActivityCategoryStyles(activities[0]?.name || category, activityCategoryStyleMap)
 
                                 return (
                                   <div
-                                    key={activity.id}
-                                    className={`rounded-md border p-3 transition ${
-                                      selected ? categoryStyles.selectedTile : categoryStyles.tile
-                                    }`}
+                                    key={category}
+                                    className={`flex flex-col gap-2 rounded-md border px-3 py-2 sm:flex-row sm:items-center ${categoryStyles.tile}`}
                                   >
-                                    <div className="flex items-start gap-3">
-                                      <Checkbox
-                                        id={`${date}-recommended-${activity.id}`}
-                                        checked={selected}
-                                        onCheckedChange={() => toggleActivity(date, activity.id)}
-                                        className="mt-1 border-slate-300"
-                                      />
-                                      <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-2">
+                                    <Badge
+                                      variant="outline"
+                                      className={`w-fit shrink-0 text-[11px] font-semibold ${categoryStyles.badge}`}
+                                    >
+                                      {getActivityCategoryLabel(activities[0]?.name || category)}
+                                    </Badge>
+                                    <div className="flex flex-wrap gap-x-5 gap-y-2">
+                                      {activities.map((activity) => {
+                                        const selected = report.selected_activities.some(
+                                          (item) => item.activityId === activity.id,
+                                        )
+
+                                        return (
+                                          <div key={activity.id} className="flex items-center gap-2">
+                                            <Checkbox
+                                              id={`${date}-recommended-${activity.id}`}
+                                              checked={selected}
+                                              onCheckedChange={() => toggleActivity(date, activity.id)}
+                                              className="border-slate-300"
+                                            />
                                           <Label
                                             htmlFor={`${date}-recommended-${activity.id}`}
-                                            className="cursor-pointer text-sm"
+                                            className="cursor-pointer text-sm leading-none text-slate-800"
                                           >
                                             {activity.name}
                                           </Label>
-                                          <Badge variant="outline" className={categoryStyles.badge}>
-                                            {getActivityCategoryLabel(activity.name)}
-                                          </Badge>
-                                        </div>
-                                        {activity.description && (
-                                          <p className="mt-1 text-xs leading-5 text-slate-500">
-                                            {activity.description}
-                                          </p>
+                                          </div>
                                         )}
-                                      </div>
+                                      )}
                                     </div>
                                   </div>
                                 )
@@ -554,11 +568,9 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                           )}
                         </div>
                         <AutoResizeTextarea
-                          placeholder="Generate a report or write your own."
+                          placeholder="Generate a report to preview it here."
                           value={report.generated_report}
-                          onChange={(event) =>
-                            updateDay(date, (draft) => ({ ...draft, generated_report: event.target.value }))
-                          }
+                          readOnly
                           minHeight={160}
                           className="resize-none bg-slate-50 font-mono text-sm leading-relaxed"
                         />
