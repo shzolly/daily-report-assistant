@@ -86,7 +86,7 @@ function hashCategory(category: string) {
 
 export function getActivityCategoryLabel(name: string) {
   const category = getActivityCategory(name)
-  return category.charAt(0).toUpperCase() + category.slice(1)
+  return category.toUpperCase()
 }
 
 export function getActivityCategoryStyleMap(activityNames: string[]): ActivityCategoryStyleMap {
