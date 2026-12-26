@@ -1,6 +1,6 @@
 import "server-only"
 
-import { mkdir, readFile, writeFile } from "fs/promises"
+import { mkdir, readFile, rename, writeFile } from "fs/promises"
 import path from "path"
 import { randomUUID } from "crypto"
 
@@ -56,7 +56,24 @@ const seedDbPath = path.join(process.cwd(), "data", "database.json")
 const writableDbPath = process.env.VERCEL
   ? path.join("/tmp", "daily-report-assistant-database.json")
   : seedDbPath
-const kvDatabaseKey = "daily-report-assistant:database"
+
+type CollectionName = keyof Database
+type RecordOf<C extends CollectionName> = Database[C][number]
+
+const collectionNames: CollectionName[] = ["users", "recommendedActivities", "reports"]
+
+// Before records were stored separately, the whole database lived in this one key.
+// It is only read (to migrate from it), never written, so it remains as a backup.
+const legacyKvDatabaseKey = "daily-report-assistant:database"
+
+// Only production uses the main keys. Previews and local runs that share the same KV
+// work on their own copy, so testing cannot touch real reports.
+const kvPrefix =
+  process.env.VERCEL_ENV === "production"
+    ? "daily-report-assistant:v2"
+    : `daily-report-assistant:v2:${process.env.VERCEL_ENV || "local"}`
+const kvReadyKey = `${kvPrefix}:ready`
+const kvCollectionKey = (collection: CollectionName) => `${kvPrefix}:${collection}`
 
 const now = () => new Date().toISOString()
 
@@ -68,18 +85,14 @@ function hasKvConfig() {
   return Boolean(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN)
 }
 
-async function kvCommand<T>(command: unknown[]): Promise<T | null> {
-  if (!hasKvConfig()) {
-    return null
-  }
-
-  const response = await fetch(process.env.KV_REST_API_URL!, {
+async function kvTransaction(commands: unknown[][]): Promise<unknown[]> {
+  const response = await fetch(`${process.env.KV_REST_API_URL!.replace(/\/$/, "")}/multi-exec`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${process.env.KV_REST_API_TOKEN}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(command),
+    body: JSON.stringify(commands),
     cache: "no-store",
   })
 
@@ -88,8 +101,12 @@ async function kvCommand<T>(command: unknown[]): Promise<T | null> {
     throw new Error(`KV request failed: ${response.status} ${errorText}`)
   }
 
-  const data = (await response.json()) as { result?: T }
-  return data.result ?? null
+  const results = (await response.json()) as { result?: unknown; error?: string }[]
+  const failed = results.find((item) => item.error)
+  if (failed) {
+    throw new Error(`KV request failed: ${failed.error}`)
+  }
+  return results.map((item) => item.result ?? null)
 }
 
 function normalizeDatabase(parsed: Partial<Database>, fallback = defaultDatabase()): Database {
@@ -157,51 +174,147 @@ function defaultDatabase(): Database {
   }
 }
 
-async function readDatabase(): Promise<Database> {
-  const defaultDb = defaultDatabase()
-
-  if (hasKvConfig()) {
-    const stored = await kvCommand<string | Database>(["GET", kvDatabaseKey])
-
-    if (stored) {
-      const parsed = typeof stored === "string" ? (JSON.parse(stored) as Partial<Database>) : stored
-      return normalizeDatabase(parsed, defaultDb)
-    }
-
-    const seeded = await readSeedDatabase(defaultDb)
-    await writeDatabase(seeded)
-    return seeded
+// The field a record is stored under. Reports use user and date, so there is one per day.
+function recordKey<C extends CollectionName>(collection: C, record: RecordOf<C>): string {
+  if (collection === "reports") {
+    const report = record as DayReport
+    return `${report.user_id}:${report.report_date}`
   }
-
-  try {
-    const contents = await readFile(writableDbPath, "utf8")
-    const parsed = JSON.parse(contents) as Partial<Database>
-    return normalizeDatabase(parsed, defaultDb)
-  } catch {
-    const db = await readSeedDatabase(defaultDb)
-    await writeDatabase(db).catch(() => {})
-    return db
-  }
+  return record.id
 }
 
-async function readSeedDatabase(defaultDb = defaultDatabase()): Promise<Database> {
+async function readKvDatabase(): Promise<Database | null> {
+  const [ready, ...collections] = await kvTransaction([
+    ["GET", kvReadyKey],
+    ...collectionNames.map((collection) => ["HVALS", kvCollectionKey(collection)]),
+  ])
+  if (!ready) {
+    return null
+  }
+
+  const [users, recommendedActivities, reports] = collections.map((values) =>
+    ((values || []) as string[]).map((value) => JSON.parse(value)),
+  )
+  return { users, recommendedActivities, reports }
+}
+
+async function initializeKvDatabase() {
+  const [legacy] = await kvTransaction([["GET", legacyKvDatabaseKey]])
+  const initial = legacy
+    ? normalizeDatabase(typeof legacy === "string" ? JSON.parse(legacy) : (legacy as Partial<Database>))
+    : await readSeedDatabase()
+
+  // HSETNX keeps anything another request has already stored.
+  await kvTransaction([
+    ...collectionNames.flatMap((collection) =>
+      initial[collection].map((record) => [
+        "HSETNX",
+        kvCollectionKey(collection),
+        recordKey(collection, record),
+        JSON.stringify(record),
+      ]),
+    ),
+    ["SET", kvReadyKey, now()],
+  ])
+}
+
+async function readDatabase(): Promise<Database> {
+  if (!hasKvConfig()) {
+    return readFileDatabase()
+  }
+
+  const stored = await readKvDatabase()
+  if (stored) {
+    return stored
+  }
+
+  await initializeKvDatabase()
+  const initialized = await readKvDatabase()
+  if (!initialized) {
+    throw new Error("KV database could not be initialized")
+  }
+  return initialized
+}
+
+async function readFileDatabase(): Promise<Database> {
+  let contents: string
+  try {
+    contents = await readFile(writableDbPath, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return readSeedDatabase()
+    }
+    throw error
+  }
+  // An unreadable file is reported, not replaced with defaults: it may hold real reports.
+  return normalizeDatabase(JSON.parse(contents) as Partial<Database>)
+}
+
+async function readSeedDatabase(): Promise<Database> {
   try {
     const contents = await readFile(seedDbPath, "utf8")
-    const parsed = JSON.parse(contents) as Partial<Database>
-    return normalizeDatabase(parsed, defaultDb)
+    return normalizeDatabase(JSON.parse(contents) as Partial<Database>)
   } catch {
-    return defaultDb
+    return defaultDatabase()
   }
 }
 
-async function writeDatabase(db: Database) {
+// Route bundles can each load this module, so the queue is shared through globalThis.
+const fileQueue = globalThis as typeof globalThis & { dailyReportFileWrites?: Promise<unknown> }
+
+function updateFileDatabase(update: (db: Database) => void): Promise<void> {
+  const write = (fileQueue.dailyReportFileWrites || Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      const db = await readFileDatabase()
+      update(db)
+      await mkdir(path.dirname(writableDbPath), { recursive: true })
+      // Rename is atomic, so a reader never sees a half-written file.
+      const temporaryPath = `${writableDbPath}.${randomUUID()}.tmp`
+      await writeFile(temporaryPath, `${JSON.stringify(db, null, 2)}\n`, "utf8")
+      await rename(temporaryPath, writableDbPath)
+    })
+  fileQueue.dailyReportFileWrites = write
+  return write
+}
+
+async function putRecord<C extends CollectionName>(collection: C, record: RecordOf<C>) {
+  const key = recordKey(collection, record)
+
   if (hasKvConfig()) {
-    await kvCommand(["SET", kvDatabaseKey, JSON.stringify(db)])
+    await kvTransaction([["HSET", kvCollectionKey(collection), key, JSON.stringify(record)]])
     return
   }
 
-  await mkdir(path.dirname(writableDbPath), { recursive: true })
-  await writeFile(writableDbPath, `${JSON.stringify(db, null, 2)}\n`, "utf8")
+  await updateFileDatabase((db) => {
+    const records = db[collection] as RecordOf<C>[]
+    const index = records.findIndex((item) => recordKey(collection, item) === key)
+    if (index >= 0) {
+      records[index] = record
+    } else {
+      records.push(record)
+    }
+  })
+}
+
+async function deleteRecords(targets: { collection: CollectionName; key: string }[]) {
+  if (targets.length === 0) return
+
+  if (hasKvConfig()) {
+    await kvTransaction(targets.map(({ collection, key }) => ["HDEL", kvCollectionKey(collection), key]))
+    return
+  }
+
+  await updateFileDatabase((db) => {
+    const remaining = <C extends CollectionName>(collection: C, records: RecordOf<C>[]) =>
+      records.filter(
+        (record) =>
+          !targets.some((target) => target.collection === collection && target.key === recordKey(collection, record)),
+      )
+    db.users = remaining("users", db.users)
+    db.recommendedActivities = remaining("recommendedActivities", db.recommendedActivities)
+    db.reports = remaining("reports", db.reports)
+  })
 }
 
 export async function getUserById(id: string) {
@@ -244,11 +357,10 @@ export async function getWeekReports(userId: string, weekStart: string, weekEnd:
 
 export async function saveReport(report: Omit<DayReport, "id" | "created_at" | "updated_at"> & { id?: string }) {
   const db = await readDatabase()
-  const existingIndex = db.reports.findIndex(
-    (item) => item.id === report.id || (item.user_id === report.user_id && item.report_date === report.report_date),
+  const existing = db.reports.find(
+    (item) => item.user_id === report.user_id && item.report_date === report.report_date,
   )
   const timestamp = now()
-  const existing = existingIndex >= 0 ? db.reports[existingIndex] : null
   const nextReport: DayReport = {
     ...report,
     id: existing?.id || report.id || randomUUID(),
@@ -256,13 +368,7 @@ export async function saveReport(report: Omit<DayReport, "id" | "created_at" | "
     updated_at: timestamp,
   }
 
-  if (existingIndex >= 0) {
-    db.reports[existingIndex] = nextReport
-  } else {
-    db.reports.push(nextReport)
-  }
-
-  await writeDatabase(db)
+  await putRecord("reports", nextReport)
   return nextReport
 }
 
@@ -290,21 +396,18 @@ export async function upsertUser(input: Partial<AppUser> & Pick<AppUser, "userna
     throw new Error("Username already exists")
   }
 
-  if (existingIndex >= 0) {
-    db.users[existingIndex] = user
-  } else {
-    db.users.push(user)
-  }
-
-  await writeDatabase(db)
+  await putRecord("users", user)
   return user
 }
 
 export async function deleteUser(id: string) {
   const db = await readDatabase()
-  db.users = db.users.filter((user) => user.id !== id)
-  db.reports = db.reports.filter((report) => report.user_id !== id)
-  await writeDatabase(db)
+  await deleteRecords([
+    { collection: "users", key: id },
+    ...db.reports
+      .filter((report) => report.user_id === id)
+      .map((report) => ({ collection: "reports" as const, key: recordKey("reports", report) })),
+  ])
 }
 
 export async function upsertRecommendedActivity(
@@ -327,24 +430,19 @@ export async function upsertRecommendedActivity(
     throw new Error("Activity name is required")
   }
 
-  if (existingIndex >= 0) {
-    db.recommendedActivities[existingIndex] = activity
-  } else {
-    db.recommendedActivities.push(activity)
-  }
-
-  await writeDatabase(db)
+  await putRecord("recommendedActivities", activity)
   return activity
 }
 
 export async function deleteRecommendedActivity(id: string) {
-  const db = await readDatabase()
-  db.recommendedActivities = db.recommendedActivities.filter((activity) => activity.id !== id)
-  await writeDatabase(db)
+  await deleteRecords([{ collection: "recommendedActivities", key: id }])
 }
 
 export async function deleteReport(id: string) {
   const db = await readDatabase()
-  db.reports = db.reports.filter((report) => report.id !== id)
-  await writeDatabase(db)
+  await deleteRecords(
+    db.reports
+      .filter((report) => report.id === id)
+      .map((report) => ({ collection: "reports" as const, key: recordKey("reports", report) })),
+  )
 }

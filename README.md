@@ -76,6 +76,8 @@ From there, admins can:
 
 The app uses `data/database.json` as local storage and as seed data. On Vercel, configure Vercel KV/Upstash Redis so writes persist across serverless invocations.
 
+In KV, each user, activity, and report is stored as its own hash field under `daily-report-assistant:v2:*`, so saves cannot overwrite each other. Data from the older single-key format (`daily-report-assistant:database`) is copied over automatically the first time the app reads it, and the old key is left in place as a backup. Vercel previews and local runs that use the same KV work on their own copy of the data, never on the production reports.
+
 - `users`: username, full name, role/admin status, active status
 - `recommendedActivities`: activity checklist definitions shown on every weekday
 - `reports`: one daily report per user/date, including checked activities, optional activities, total hours, and generated report text

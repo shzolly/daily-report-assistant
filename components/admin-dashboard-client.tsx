@@ -377,7 +377,7 @@ export default function AdminDashboardClient({
                                 <div className="space-y-4">
                                   <div>
                                     <Label className="font-semibold">Total Hours:</Label>
-                                    <p className="mt-1 text-sm">{(report.total_hours || 8).toFixed(1)}h</p>
+                                    <p className="mt-1 text-sm">{(report.total_hours ?? 8).toFixed(1)}h</p>
                                   </div>
                                   {report.optional_activities && (
                                     <div>

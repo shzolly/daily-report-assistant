@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai"
+import { GoogleGenAI, ThinkingLevel } from "@google/genai"
 
 const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" })
 
@@ -23,15 +23,19 @@ Write as ONE CONTINUOUS PARAGRAPH - no date, no line breaks, no bullet points, n
 
   try {
     const response = await client.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: "gemini-3.8-flash",
       contents: [{ parts: [{ text: prompt }] }],
       config: {
-        maxOutputTokens: 1500,
-        temperature: 0.7,
+        // Thinking uses up output tokens too, so leave room for the report itself.
+        maxOutputTokens: 4096,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     })
 
-    const text = response.text || ""
+    const text = response.text?.trim()
+    if (!text) {
+      throw new Error("Gemini returned an empty report")
+    }
     return Response.json({ report: text })
   } catch (error) {
     console.error("Error generating report:", error)
