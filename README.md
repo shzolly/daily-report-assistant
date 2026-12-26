@@ -23,6 +23,8 @@ Daily Report Assistant is a Next.js app for collecting daily work activity and t
 - Monday-Friday weekly navigation
 - Whole-week reporting on one screen
 - Recommended activity checklist maintained by admins
+- One-click start from the same day last week, which copies its ticked activities
+- Optional short note for each ticked activity, used in the generated report
 - Optional free-text activities for each day
 - Editable total hours for each day, defaulting to 8 hours
 - AI-generated single-paragraph daily reports
@@ -80,7 +82,7 @@ In KV, each user, activity, and report is stored as its own hash field under `da
 
 - `users`: username, full name, role/admin status, active status
 - `recommendedActivities`: activity checklist definitions shown on every weekday
-- `reports`: one daily report per user/date, including checked activities, optional activities, total hours, and generated report text
+- `reports`: one daily report per user/date, including checked activities with their notes, optional activities, total hours, and generated report text
 
 The app seeds a `demo` user and an `admin` user automatically. Admin management is available at `/admin-dashboard?user=admin`.
 

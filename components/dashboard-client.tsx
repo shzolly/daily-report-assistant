@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  CopyPlus,
   FileText,
   Save,
   Sparkles,
@@ -29,13 +30,13 @@ import {
   getActivityCategoryStyles,
 } from "@/lib/activity-colors"
 import { useToast } from "@/hooks/use-toast"
-import type { AppUser, DayReport, RecommendedActivity } from "@/lib/file-db"
+import type { AppUser, DayReport, RecommendedActivity, ReportActivity } from "@/lib/file-db"
 
 type DayDraft = {
   id?: string
   date: string
   dayName: string
-  selected_activities: { activityId: string }[]
+  selected_activities: ReportActivity[]
   optional_activities: string
   total_hours: number
   generated_report: string
@@ -93,6 +94,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   const [activeDay, setActiveDay] = useState<string>(formatDate(new Date()))
   const [savingDay, setSavingDay] = useState<string | null>(null)
   const [generatingDay, setGeneratingDay] = useState<string | null>(null)
+  const [copyingLastWeek, setCopyingLastWeek] = useState(false)
   const [copiedDay, setCopiedDay] = useState<string | null>(null)
   const [editingHoursDay, setEditingHoursDay] = useState<string | null>(null)
 
@@ -215,6 +217,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
               dayName: parseDate(report.report_date).toLocaleDateString("en-US", { weekday: "long" }),
               selected_activities: (report.selected_activities || []).map((activity) => ({
                 activityId: activity.activityId,
+                note: activity.note || "",
               })),
               optional_activities: report.optional_activities || "",
               total_hours: report.total_hours ?? 8,
@@ -255,6 +258,70 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
           : [...draft.selected_activities, { activityId }],
       }
     })
+  }
+
+  function setActivityNote(date: string, activityId: string, note: string) {
+    updateDay(date, (draft) => ({
+      ...draft,
+      unsaved: true,
+      selected_activities: draft.selected_activities.map((activity) =>
+        activity.activityId === activityId ? { ...activity, note } : activity,
+      ),
+    }))
+  }
+
+  // Copies only the ticks: notes and hours belong to the day they were written for.
+  async function startFromLastWeek(date: string) {
+    const lastWeekDay = parseDate(date)
+    lastWeekDay.setDate(lastWeekDay.getDate() - 7)
+    const lastWeekDate = formatDate(lastWeekDay)
+
+    setCopyingLastWeek(true)
+    try {
+      let previous: Pick<DayReport, "selected_activities"> | undefined = weekReportsRef.current[lastWeekDate]
+      if (!previous) {
+        const response = await fetch(
+          `/api/reports?userId=${user.id}&weekStart=${lastWeekDate}&weekEnd=${lastWeekDate}`,
+        )
+        if (!response.ok) throw new Error("Last week's report could not be loaded.")
+        previous = ((await response.json()).reports as DayReport[])[0]
+      }
+
+      // Activities removed or turned off since then can't be ticked any more.
+      const ticks = (previous?.selected_activities || []).filter(({ activityId }) =>
+        recommendedActivities.some((activity) => activity.id === activityId),
+      )
+      const lastWeekLabel = lastWeekDay.toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "short",
+        day: "numeric",
+      })
+
+      if (ticks.length === 0) {
+        toast({ title: "Nothing to copy", description: `No activities are ticked on ${lastWeekLabel}.` })
+        return
+      }
+
+      updateDay(date, (draft) => ({
+        ...draft,
+        unsaved: true,
+        selected_activities: [
+          ...draft.selected_activities,
+          ...ticks
+            .filter(({ activityId }) => !draft.selected_activities.some((item) => item.activityId === activityId))
+            .map(({ activityId }) => ({ activityId })),
+        ],
+      }))
+      toast({ title: "Activities ticked", description: `Copied from ${lastWeekLabel}. Adjust them as needed.` })
+    } catch (error) {
+      toast({
+        title: "Copy failed",
+        description: error instanceof Error ? error.message : "Last week's report could not be loaded.",
+        variant: "destructive",
+      })
+    } finally {
+      setCopyingLastWeek(false)
+    }
   }
 
   function reportPayload(date: string, report: DayDraft) {
@@ -322,6 +389,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
         return {
           activity: recommended?.name || "Recommended activity",
           description: recommended?.description || "",
+          note: activity.note || "",
         }
       })
 
@@ -531,7 +599,22 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                     {/* Locked until loaded, so an empty form can't be saved over an existing report. */}
                     <fieldset disabled={weekLoads[weekStart] !== "ready"} className="space-y-4">
                         <div>
-                          <Label className="text-sm font-medium text-slate-700">Recommended Activities</Label>
+                          <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+                            <Label className="text-sm font-medium text-slate-700">Recommended Activities</Label>
+                            {recommendedActivities.length > 0 &&
+                              report.selected_activities.length === 0 &&
+                              !hasReport && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => startFromLastWeek(date)}
+                                  disabled={copyingLastWeek}
+                                >
+                                  <CopyPlus className="h-4 w-4" />
+                                  Start from last {report.dayName}
+                                </Button>
+                              )}
+                          </div>
                           {recommendedActivities.length > 0 ? (
                             <div className="mt-3 space-y-2">
                               {recommendedActivityGroups.map(({ category, activities }) => {
@@ -548,29 +631,58 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                                     >
                                       {getActivityCategoryLabel(activities[0]?.name || category)}
                                     </Badge>
-                                    <div className="flex flex-wrap gap-x-5 gap-y-2">
+                                    <div className="flex-1 space-y-2">
+                                      <div className="flex flex-wrap gap-x-5 gap-y-2">
+                                        {activities.map((activity) => {
+                                          const selected = report.selected_activities.some(
+                                            (item) => item.activityId === activity.id,
+                                          )
+
+                                          return (
+                                            <div key={activity.id} className="flex items-center gap-2">
+                                              <Checkbox
+                                                id={`${date}-recommended-${activity.id}`}
+                                                checked={selected}
+                                                onCheckedChange={() => toggleActivity(date, activity.id)}
+                                                className="border-slate-300"
+                                              />
+                                            <Label
+                                              htmlFor={`${date}-recommended-${activity.id}`}
+                                              className="cursor-pointer text-sm leading-none text-slate-800"
+                                            >
+                                              {activity.name}
+                                            </Label>
+                                            </div>
+                                          )}
+                                        )}
+                                      </div>
                                       {activities.map((activity) => {
-                                        const selected = report.selected_activities.some(
+                                        const selected = report.selected_activities.find(
                                           (item) => item.activityId === activity.id,
                                         )
 
                                         return (
-                                          <div key={activity.id} className="flex items-center gap-2">
-                                            <Checkbox
-                                              id={`${date}-recommended-${activity.id}`}
-                                              checked={selected}
-                                              onCheckedChange={() => toggleActivity(date, activity.id)}
-                                              className="border-slate-300"
-                                            />
-                                          <Label
-                                            htmlFor={`${date}-recommended-${activity.id}`}
-                                            className="cursor-pointer text-sm leading-none text-slate-800"
-                                          >
-                                            {activity.name}
-                                          </Label>
-                                          </div>
-                                        )}
-                                      )}
+                                          selected && (
+                                            <div
+                                              key={activity.id}
+                                              className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2"
+                                            >
+                                              {activities.length > 1 && (
+                                                <span className="shrink-0 text-xs text-slate-600">{activity.name}:</span>
+                                              )}
+                                              <Input
+                                                value={selected.note || ""}
+                                                onChange={(event) =>
+                                                  setActivityNote(date, activity.id, event.target.value)
+                                                }
+                                                placeholder="Add a note (optional)"
+                                                aria-label={`Note for ${activity.name}`}
+                                                className="h-8 bg-white text-sm"
+                                              />
+                                            </div>
+                                          )
+                                        )
+                                      })}
                                     </div>
                                   </div>
                                 )
