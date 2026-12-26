@@ -8,7 +8,8 @@ export async function POST(req: Request) {
   const activitiesText = activities
     .map((act: any) => {
       const description = act.description?.trim()
-      return description ? `${act.activity}: ${description}` : `${act.activity}`
+      const note = act.note?.trim()
+      return `${act.activity}${description ? `: ${description}` : ""}${note ? ` (Today's details: ${note})` : ""}`
     })
     .join("; ")
   const optionalText = optionalActivities?.trim() ? `Additional activities: ${optionalActivities.trim()}` : ""
@@ -19,7 +20,7 @@ Based on the following activities, create a concise single-paragraph daily repor
 Selected activity details: ${activitiesText || "None"}
 ${optionalText}
 
-Write as ONE CONTINUOUS PARAGRAPH - no date, no line breaks, no bullet points, no dashes. Do not mention hours, duration, or total time. Include all activities and be professional and concise. Start directly with the content.`
+Write as ONE CONTINUOUS PARAGRAPH - no date, no line breaks, no bullet points, no dashes. Do not mention hours, duration, or total time. Include all activities, work in any of today's details, and be professional and concise. Start directly with the content.`
 
   try {
     const response = await client.models.generateContent({

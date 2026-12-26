@@ -27,6 +27,7 @@ export type RecommendedActivity = {
 
 export type ReportActivity = {
   activityId: string
+  note?: string
 }
 
 export type DayReport = {
