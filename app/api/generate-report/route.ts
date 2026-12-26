@@ -31,7 +31,10 @@ Write as ONE CONTINUOUS PARAGRAPH - no date, no line breaks, no bullet points, n
       },
     })
 
-    const text = response.text || ""
+    const text = response.text?.trim()
+    if (!text) {
+      throw new Error("Gemini returned an empty report")
+    }
     return Response.json({ report: text })
   } catch (error) {
     console.error("Error generating report:", error)

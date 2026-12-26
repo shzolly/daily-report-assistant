@@ -39,6 +39,7 @@ type DayDraft = {
   optional_activities: string
   total_hours: number
   generated_report: string
+  unsaved: boolean
 }
 
 interface DashboardClientProps {
@@ -86,6 +87,9 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   const router = useRouter()
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(getMonday(new Date()))
   const [weekReports, setWeekReports] = useState<Record<string, DayDraft>>({})
+  // Mirrors the state so async work (saving, generating) sees edits made while it ran.
+  const weekReportsRef = useRef<Record<string, DayDraft>>({})
+  const [weekLoads, setWeekLoads] = useState<Record<string, "loading" | "ready" | "error">>({})
   const [activeDay, setActiveDay] = useState<string>(formatDate(new Date()))
   const [savingDay, setSavingDay] = useState<string | null>(null)
   const [generatingDay, setGeneratingDay] = useState<string | null>(null)
@@ -128,8 +132,18 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   }, [user.id])
 
   useEffect(() => {
-    loadWeekReports()
+    // A week that is already loaded may hold unsaved edits, so it is not fetched again.
+    if (weekLoads[weekStart] !== "ready") loadWeekReports()
   }, [user.id, weekStart, weekEnd])
+
+  const hasUnsavedEdits = Object.values(weekReports).some((report) => report.unsaved)
+
+  useEffect(() => {
+    if (!hasUnsavedEdits) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [hasUnsavedEdits])
 
   useEffect(() => {
     const today = formatDate(new Date())
@@ -173,43 +187,61 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
       optional_activities: "",
       total_hours: 8,
       generated_report: "",
+      unsaved: false,
     }
   }
 
-  async function loadWeekReports() {
-    const emptyReports = Object.fromEntries(weekDays.map((day) => [formatDate(day), buildEmptyDay(day)]))
-    setWeekReports(emptyReports)
-
-    const response = await fetch(`/api/reports?userId=${user.id}&weekStart=${weekStart}&weekEnd=${weekEnd}`)
-    const data = await response.json()
-    const reports = (data.reports || []) as DayReport[]
-
-    setWeekReports({
-      ...emptyReports,
-      ...Object.fromEntries(
-        reports.map((report) => [
-          report.report_date,
-          {
-            id: report.id,
-            date: report.report_date,
-            dayName: parseDate(report.report_date).toLocaleDateString("en-US", { weekday: "long" }),
-            selected_activities: (report.selected_activities || []).map((activity) => ({
-              activityId: activity.activityId,
-            })),
-            optional_activities: report.optional_activities || "",
-            total_hours: report.total_hours || 8,
-            generated_report: report.generated_report || "",
-          },
-        ]),
-      ),
-    })
+  function setReports(reports: Record<string, DayDraft>) {
+    weekReportsRef.current = { ...weekReportsRef.current, ...reports }
+    setWeekReports(weekReportsRef.current)
   }
 
-  function updateDay(date: string, updater: (draft: DayDraft) => DayDraft) {
-    setWeekReports((current) => ({
-      ...current,
-      [date]: updater(current[date] || buildEmptyDay(parseDate(date))),
-    }))
+  async function loadWeekReports() {
+    setWeekLoads((current) => ({ ...current, [weekStart]: "loading" }))
+
+    try {
+      const response = await fetch(`/api/reports?userId=${user.id}&weekStart=${weekStart}&weekEnd=${weekEnd}`)
+      if (!response.ok) throw new Error("Failed to load reports")
+      const data = await response.json()
+      const reports = (data.reports || []) as DayReport[]
+
+      setReports(
+        Object.fromEntries(
+          reports.map((report) => [
+            report.report_date,
+            {
+              id: report.id,
+              date: report.report_date,
+              dayName: parseDate(report.report_date).toLocaleDateString("en-US", { weekday: "long" }),
+              selected_activities: (report.selected_activities || []).map((activity) => ({
+                activityId: activity.activityId,
+              })),
+              optional_activities: report.optional_activities || "",
+              total_hours: report.total_hours ?? 8,
+              generated_report: report.generated_report || "",
+              unsaved: false,
+            },
+          ]),
+        ),
+      )
+      setWeekLoads((current) => ({ ...current, [weekStart]: "ready" }))
+    } catch {
+      setWeekLoads((current) => ({ ...current, [weekStart]: "error" }))
+    }
+  }
+
+  function updateDay(date: string, updater: (draft: DayDraft) => DayDraft): DayDraft {
+    const next = updater(weekReportsRef.current[date] || buildEmptyDay(parseDate(date)))
+    setReports({ [date]: next })
+    return next
+  }
+
+  function editDay(date: string, changes: Partial<DayDraft>) {
+    updateDay(date, (draft) => ({ ...draft, ...changes, unsaved: true }))
+  }
+
+  function confirmLeave() {
+    return !hasUnsavedEdits || window.confirm("You have unsaved changes. Leave without saving them?")
   }
 
   function toggleActivity(date: string, activityId: string) {
@@ -217,6 +249,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
       const exists = draft.selected_activities.some((activity) => activity.activityId === activityId)
       return {
         ...draft,
+        unsaved: true,
         selected_activities: exists
           ? draft.selected_activities.filter((activity) => activity.activityId !== activityId)
           : [...draft.selected_activities, { activityId }],
@@ -225,12 +258,14 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   }
 
   function reportPayload(date: string, report: DayDraft) {
+    // From the report's own date: the week on screen may have changed since saving began.
+    const reportWeek = getWeekDays(getMonday(parseDate(date)))
     return {
       id: report.id,
       user_id: user.id,
       report_date: date,
-      week_start_date: weekStart,
-      week_end_date: weekEnd,
+      week_start_date: formatDate(reportWeek[0]),
+      week_end_date: formatDate(reportWeek[4]),
       selected_activities: report.selected_activities,
       optional_activities: report.optional_activities,
       total_hours: report.total_hours,
@@ -241,9 +276,8 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
     }
   }
 
-  async function saveReport(date: string, override?: DayDraft) {
-    const report = override || weekReports[date]
-    if (!report) return
+  async function saveReport(date: string, savedMessage = "Report saved") {
+    const report = weekReportsRef.current[date] || buildEmptyDay(parseDate(date))
 
     setSavingDay(date)
     try {
@@ -255,8 +289,9 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "Failed to save report")
 
-      updateDay(date, (draft) => ({ ...draft, id: data.report.id }))
-      toast({ title: "Report saved", description: `${report.dayName} has been saved.` })
+      // Edits made while the save was running are still unsaved.
+      updateDay(date, (draft) => ({ ...draft, id: data.report.id, unsaved: draft !== report && draft.unsaved }))
+      toast({ title: savedMessage, description: `${report.dayName} has been saved.` })
     } catch (error) {
       toast({
         title: "Save failed",
@@ -269,8 +304,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   }
 
   async function generateReport(date: string) {
-    const report = weekReports[date]
-    if (!report) return
+    const report = weekReportsRef.current[date] || buildEmptyDay(parseDate(date))
 
     if (report.selected_activities.length === 0 && !report.optional_activities.trim()) {
       toast({
@@ -303,10 +337,8 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "Failed to generate report")
 
-      const nextReport = { ...report, generated_report: data.report }
-      updateDay(date, () => nextReport)
-      await saveReport(date, nextReport)
-      toast({ title: "Report generated", description: `${report.dayName} is ready.` })
+      editDay(date, { generated_report: data.report })
+      await saveReport(date, "Report generated")
     } catch (error) {
       toast({
         title: "Generation failed",
@@ -329,6 +361,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
   }
 
   async function openAdminDashboard() {
+    if (!confirmLeave()) return
     await fetch("/api/url-session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -366,7 +399,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                   Admin
                 </Button>
               )}
-              <Button variant="ghost" size="sm" onClick={() => router.push("/")}>
+              <Button variant="ghost" size="sm" onClick={() => confirmLeave() && router.push("/")}>
                 Home
               </Button>
             </div>
@@ -393,6 +426,19 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
             <ChevronRight className="h-4 w-4" />
           </Button>
         </div>
+
+        {weekLoads[weekStart] === "error" && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+          >
+            <AlertCircle className="h-4 w-4" />
+            This week&apos;s reports could not be loaded.
+            <Button variant="outline" size="sm" onClick={loadWeekReports}>
+              Try again
+            </Button>
+          </div>
+        )}
 
         <Tabs value={activeDay} onValueChange={setActiveDay} className="space-y-4">
           <TabsList className="grid h-auto w-full grid-cols-5 gap-1 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm">
@@ -452,10 +498,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                             value={report.total_hours}
                             autoFocus
                             onChange={(event) =>
-                              updateDay(date, (draft) => ({
-                                ...draft,
-                                total_hours: Number.parseFloat(event.target.value) || 0,
-                              }))
+                              editDay(date, { total_hours: Number.parseFloat(event.target.value) || 0 })
                             }
                             onBlur={() => setEditingHoursDay(null)}
                             onKeyDown={(event) => {
@@ -469,18 +512,24 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                           <button
                             type="button"
                             onClick={() => setEditingHoursDay(date)}
+                            disabled={weekLoads[weekStart] !== "ready"}
                             className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
                             title="Edit total hours"
                           >
                             {report.total_hours.toFixed(1)}h
                           </button>
                         )}
-                        {hasReport && <Badge className="bg-emerald-100 text-emerald-700">Saved</Badge>}
+                        {report.unsaved ? (
+                          <Badge className="bg-amber-100 text-amber-800">Unsaved</Badge>
+                        ) : (
+                          report.id && <Badge className="bg-emerald-100 text-emerald-700">Saved</Badge>
+                        )}
                       </div>
                     </div>
                   </CardHeader>
                   <CardContent>
-                    <div className="space-y-4">
+                    {/* Locked until loaded, so an empty form can't be saved over an existing report. */}
+                    <fieldset disabled={weekLoads[weekStart] !== "ready"} className="space-y-4">
                         <div>
                           <Label className="text-sm font-medium text-slate-700">Recommended Activities</Label>
                           {recommendedActivities.length > 0 ? (
@@ -544,7 +593,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                             placeholder="Anything else you worked on..."
                             value={report.optional_activities}
                             onChange={(event) =>
-                              updateDay(date, (draft) => ({ ...draft, optional_activities: event.target.value }))
+                              editDay(date, { optional_activities: event.target.value })
                             }
                             className="mt-2 resize-none"
                             rows={3}
@@ -570,14 +619,15 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                         <AutoResizeTextarea
                           placeholder="Generate a report to preview it here."
                           value={report.generated_report}
-                          readOnly
+                          onChange={(event) => editDay(date, { generated_report: event.target.value })}
                           minHeight={160}
+                          aria-label="Generated report"
                           className="resize-none bg-slate-50 font-mono text-sm leading-relaxed"
                         />
                         <div className="flex gap-2">
                           <Button
                             onClick={() => generateReport(date)}
-                            disabled={generatingDay === date}
+                            disabled={generatingDay !== null}
                             className="flex-1 bg-teal-600 hover:bg-teal-700"
                           >
                             <Sparkles className="mr-2 h-4 w-4" />
@@ -589,7 +639,7 @@ export default function DashboardClient({ user, recommendedActivities }: Dashboa
                           </Button>
                         </div>
                       </div>
-                    </div>
+                    </fieldset>
                   </CardContent>
                 </Card>
               </TabsContent>
